@@ -14,3 +14,15 @@ test('URL job retains one transport check for each discovered origin',async()=>{
 test('browser-sourced API checks retain each origin through page evaluation',async()=>{const {analyze}=await import('../src/lib/audit');const found=discoverApiReferences('app.js','fetch("http://api.example.com/a");fetch("https://other.example.com/b")','https://site.example.com/app.js','https://site.example.com');const out=analyze({url:'https://site.example.com/',status:200,body:'<html></html>',bytes:13,elapsedMs:1,headers:{'content-type':'text/html'},browser:{mode:'browser',viewport:'desktop',observedMs:100,lcp:null,cls:null,domReady:null,overflow:false,consoleErrors:[],requests:[],checks:found.checks,services:found.services,warnings:[],scriptAttempts:1,scriptSuccesses:1,apiDiscovery:{files:1,origins:2,excluded:0,limited:false}}});assert.equal(out.checks.filter(c=>c.rule==='security.api-reference-https').length,2);assert.ok(out.findings.some(f=>f.rule==='security.api-reference-https'));});
 test('JSON discovery records the actual source line and all accepted paths',()=>{const out=discoverApiReferences('config.json','{\n "apiUrl":"https://api.example.com/v1",\n "endpoint":"https://api.example.com/v2"\n}',source,'https://site.example.com');assert.equal(out.checks.find(c=>c.rule==='security.api-discovery')?.line,2);assert.ok(out.checks.find(c=>c.rule==='security.api-discovery')?.evidence.includes('/v2'));});
 test('secret query values do not prevent safe origin discovery or leak into reports',()=>{const out=discoverApiReferences('a.ts',"fetch('https://api.example.com/data?api_key=private-credential-value')",source,'https://site.example.com');assert.equal(out.services[0]?.origin,'https://api.example.com');assert.ok(!JSON.stringify(out).includes('private-credential-value'));});
+test('merging service status promotes reference to request and never demotes request to reference',async()=>{
+ const {mergeApiServices}=await import('../src/lib/api-discovery');
+ const refFirst=[{origin:'https://api.example.com',type:'API',source:'https://site.example.com/app.js',status:'observed_reference' as const,paths:['/v1']}];
+ mergeApiServices(refFirst,[{origin:'https://api.example.com',type:'API مرصود',source:'https://site.example.com',status:'observed_request' as const,paths:['/v1/data']}]);
+ assert.equal(refFirst[0].status,'observed_request');
+ assert.deepEqual(refFirst[0].paths,['/v1','/v1/data']);
+
+ const reqFirst=[{origin:'https://api.example.com',type:'API مرصود',source:'https://site.example.com',status:'observed_request' as const,paths:['/v1/data']}];
+ mergeApiServices(reqFirst,[{origin:'https://api.example.com',type:'API',source:'https://site.example.com/app.js',status:'observed_reference' as const,paths:['/v1']}]);
+ assert.equal(reqFirst[0].status,'observed_request');
+ assert.deepEqual(reqFirst[0].paths,['/v1/data','/v1']);
+});

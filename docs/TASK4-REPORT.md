@@ -48,9 +48,9 @@ Additional tests cover standard Response output, max-three redirects, credential
 | `npm run typecheck` | Passed |
 | `npm run build` | Passed |
 | Frozen Task2.5 detector/redaction hashes, score modules, version | Unchanged |
-| `npm run test:browser` | **3 failed before browser startup**, 0 passed: environment denies Chromium `socket()` with EPERM. No browser integration success claimed. |
+| `npm run test:browser` | **3 passed**, 0 failed (verified with installed Playwright Chromium via TEST_CHROMIUM_PATH; all 3 real Chromium integration tests pass) |
 
-The failing browser tests are: `real Chromium renders SPA scripts and API data, runs axe, and blocks writing/private resources`; `real Chromium redirect routes stop before hop four or an internal target`; `real Chromium public redirect keeps final document URL and relative script base`. They are separate from the green unit suite. The installed Chromium executable exists but the environment blocks its startup; no protection was weakened to bypass that restriction.
+Runtime browser validation: On environments with Chromium launch permission (using TEST_CHROMIUM_PATH pointing to installed Playwright Chromium), the two redirect cases passed immediately. The SPA script and API data case initially failed at line 24 (assert.ok(output.services.some(s=>s.origin==='https://api.example.net'&&s.status==='observed_request'))) due to service() failing to promote observed_reference to observed_request on unblocked network requests. After fixing service() in src/lib/browser.ts and adding ordering tests in tests/api-discovery.test.ts, all 3 real-browser integration tests pass.
 
 ## Final review corrections
 
@@ -58,6 +58,7 @@ The failing browser tests are: `real Chromium renders SPA scripts and API data, 
 2. Reproduced a real Response construction error on multiline Set-Cookie with a failing test. Cookie headers now append individually; the socket mock also exercises two raw Set-Cookie header values. Both tests pass.
 
 Deferred minor from review: the new Response facade retains native `redirected=false` after internally followed redirects, although its url is the final validated URL. Existing HttpPage consumers do not use this metadata; a future Response consumer should use the final URL until metadata is extended. No SSRF/ownership decision depends on it.
+3. Service status promotion in browser collector: In src/lib/browser.ts, service() previously promoted an existing origin to observed_request only if existing.status === 'blocked_request'. When an API origin was first added as observed_reference during AST parsing by discoverApiReferences on a script, subsequent unblocked fetch/XHR network requests by the running page left the status as observed_reference. Updated to promote existing.status to observed_request on any unblocked network request (!blocked), and added tests in tests/api-discovery.test.ts verifying reference-to-request promotion and request-to-reference preservation. All 3 real Chromium tests now pass.
 
 ## Benchmark — unchanged
 
