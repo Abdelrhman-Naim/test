@@ -28,6 +28,9 @@ export async function POST(
     const store = await getStore();
     const { owner } = await requireUser(req, store);
     const scan = await requireOwnedScan(store, owner, id);
+    if (!(await store.allow('prompt:' + owner, 60, 3600000))) {
+      fail(429, 'محاولات إنشاء البرومبت كثيرة؛ حاول لاحقًا');
+    }
     const finding = scan.result?.findings.find((f) => f.id === findingId);
     if (!finding) fail(404, 'المشكلة غير موجودة');
 

@@ -4,6 +4,7 @@ import { getStore } from '@/lib/db';
 import {
   fail,
   readOptionalJsonBody,
+  requireOwnedScan,
   requireUser,
   validateOrigin,
   withApiError,
@@ -25,6 +26,7 @@ export async function POST(
     const { id, findingId } = await ctx.params;
     const store = await getStore();
     const { owner } = await requireUser(req, store);
+    await requireOwnedScan(store, owner, id);
     const input = suppressSchema.parse(await readOptionalJsonBody(req));
     const ok = await store.suppressFinding(owner, id, findingId, input.reason ?? '');
     if (!ok) fail(404, 'المشكلة غير موجودة');

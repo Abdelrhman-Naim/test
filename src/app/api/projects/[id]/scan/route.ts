@@ -2,7 +2,6 @@ import { NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
 import { getStore } from '@/lib/db';
 import { runJob } from '@/lib/jobs';
-import { redact } from '@/lib/redaction';
 import { runRepositoryJob } from '@/lib/repository/job';
 import {
   fail,
@@ -10,6 +9,7 @@ import {
   requireOwnedProject,
   requireUser,
   scheduleAfter,
+  scrubText,
   validateOrigin,
   withApiError,
 } from '../../../_shared';
@@ -29,17 +29,20 @@ const scanSchema = z.object({
 });
 
 async function runScanInBackground(scanId: string): Promise<void> {
-  const store = await getStore();
-  const job = await store.startScan(scanId);
-  if (!job) return;
+  let store: Awaited<ReturnType<typeof getStore>> | null = null;
+  let job: Awaited<ReturnType<Awaited<ReturnType<typeof getStore>>['startScan']>> = null;
   try {
+    store = await getStore();
+    job = await store.startScan(scanId);
+    if (!job) return;
     if (job.kind === 'repository') {
       await runRepositoryJob(store, job);
     } else {
       await runJob(store, job);
     }
   } catch (error) {
-    const msg = redact(error instanceof Error ? error.message : 'تعذر تنفيذ الفحص');
+    if (!store || !job) return;
+    const msg = scrubText(error instanceof Error ? error.message : 'تعذر تنفيذ الفحص');
     const current = await store.ownedScan(job.owner_id, job.id).catch(() => null);
     if (current && ['queued', 'running'].includes(current.status)) {
       await store
@@ -52,7 +55,7 @@ async function runScanInBackground(scanId: string): Promise<void> {
             coverage: [],
             pages: [],
             errors: [msg],
-            scope: redact(
+            scope: scrubText(
               job.repository
                 ? `https://github.com/${job.repository.owner}/${job.repository.name}`
                 : ''
@@ -79,6 +82,9 @@ export async function POST(
     const store = await getStore();
     const { owner } = await requireUser(req, store);
     const project = await requireOwnedProject(store, owner, id);
+    if (!(await store.allow('scan:' + owner, 30, 3600000))) {
+      fail(429, 'محاولات فحص كثيرة؛ حاول لاحقًا');
+    }
 
     const input = scanSchema.parse(await readJsonBody(req));
     if (input.authorized !== true) {

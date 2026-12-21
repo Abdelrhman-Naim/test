@@ -435,6 +435,30 @@ test('modular route integration: auth, CSRF, rate-limit, after(), status, suppre
           suppressFinding,
           `scans/${id}/findings/${f.id}/suppress`,
           'POST',
+          { reason: 123 },
+          { id, findingId: f.id }
+        )
+      ).status,
+      404
+    );
+    assert.equal(
+      (
+        await invoke(
+          startScan,
+          `projects/${projectId}/scan`,
+          'POST',
+          { authorized: true },
+          { id: projectId }
+        )
+      ).status,
+      404
+    );
+    assert.equal(
+      (
+        await invoke(
+          findingPrompt,
+          `scans/${id}/findings/${f.id}/prompt`,
+          'POST',
           {},
           { id, findingId: f.id }
         )
@@ -504,12 +528,16 @@ test('modular route integration: auth, CSRF, rate-limit, after(), status, suppre
     assert.match(lastSetCookie, /HttpOnly/i);
     assert.match(lastSetCookie, /SameSite=lax/i);
 
-    // APP_ORIGIN and VERCEL_URL CSRF origin resolution
+    // APP_ORIGIN, Vercel multi-domain env vars, and x-forwarded-* proxy CSRF/cookie resolution
     const prevAppOrigin = process.env.APP_ORIGIN;
     const prevVercelUrl = process.env.VERCEL_URL;
+    const prevVercelProdUrl = process.env.VERCEL_PROJECT_PRODUCTION_URL;
+    const prevVercelBranchUrl = process.env.VERCEL_BRANCH_URL;
     try {
       delete process.env.APP_ORIGIN;
       process.env.VERCEL_URL = 'aegis-preview.vercel.app';
+      process.env.VERCEL_PROJECT_PRODUCTION_URL = 'aegis.example.com';
+      process.env.VERCEL_BRANCH_URL = 'aegis-git-feat.vercel.app';
       assert.equal(
         (
           await invoke(
@@ -537,7 +565,73 @@ test('modular route integration: auth, CSRF, rate-limit, after(), status, suppre
         200
       );
       assert.match(lastSetCookie, /Secure/i);
+      assert.equal(
+        (
+          await invoke(
+            login,
+            'auth/login',
+            'POST',
+            { email: 'a@example.com', password: 'test-password-123' },
+            {},
+            { Origin: 'https://aegis.example.com' }
+          )
+        ).status,
+        200
+      );
+      assert.equal(
+        (
+          await invoke(
+            login,
+            'auth/login',
+            'POST',
+            { email: 'a@example.com', password: 'test-password-123' },
+            {},
+            { Origin: 'https://aegis-git-feat.vercel.app' }
+          )
+        ).status,
+        200
+      );
 
+      delete process.env.VERCEL_URL;
+      delete process.env.VERCEL_PROJECT_PRODUCTION_URL;
+      delete process.env.VERCEL_BRANCH_URL;
+      assert.equal(
+        (
+          await invoke(
+            login,
+            'auth/login',
+            'POST',
+            { email: 'a@example.com', password: 'test-password-123' },
+            {},
+            {
+              Origin: 'https://proxy.example.com',
+              'x-forwarded-proto': 'https, http',
+              'x-forwarded-host': 'proxy.example.com, internal.local',
+            }
+          )
+        ).status,
+        200
+      );
+      assert.match(lastSetCookie, /Secure/i);
+      assert.equal(
+        (
+          await invoke(
+            login,
+            'auth/login',
+            'POST',
+            { email: 'a@example.com', password: 'test-password-123' },
+            {},
+            {
+              Origin: base,
+              'x-forwarded-proto': 'https',
+              'x-forwarded-host': 'proxy.example.com',
+            }
+          )
+        ).status,
+        403
+      );
+
+      process.env.VERCEL_URL = 'aegis-preview.vercel.app';
       process.env.APP_ORIGIN = 'https://app.aegis.example';
       assert.equal(
         (
@@ -570,7 +664,54 @@ test('modular route integration: auth, CSRF, rate-limit, after(), status, suppre
       else process.env.APP_ORIGIN = prevAppOrigin;
       if (prevVercelUrl === undefined) delete process.env.VERCEL_URL;
       else process.env.VERCEL_URL = prevVercelUrl;
+      if (prevVercelProdUrl === undefined) delete process.env.VERCEL_PROJECT_PRODUCTION_URL;
+      else process.env.VERCEL_PROJECT_PRODUCTION_URL = prevVercelProdUrl;
+      if (prevVercelBranchUrl === undefined) delete process.env.VERCEL_BRANCH_URL;
+      else process.env.VERCEL_BRANCH_URL = prevVercelBranchUrl;
     }
+
+    // Scan and prompt per-owner rate limits (429)
+    cookie = firstCookie;
+    const reLoginA = await invoke(login, 'auth/login', 'POST', {
+      email: 'a@example.com',
+      password: 'test-password-123',
+    });
+    assert.equal(reLoginA.status, 200);
+
+    let scan429 = false;
+    for (let i = 0; i < 35; i++) {
+      const attempt = await invoke(
+        startScan,
+        `projects/${projectId}/scan`,
+        'POST',
+        { authorized: false },
+        { id: projectId }
+      );
+      if (attempt.status === 429) {
+        scan429 = true;
+        break;
+      }
+      assert.equal(attempt.status, 400);
+    }
+    assert.equal(scan429, true);
+
+    let prompt429 = false;
+    for (let i = 0; i < 65; i++) {
+      const attempt = await invoke(
+        findingPrompt,
+        `scans/${id}/findings/${f.id}/prompt`,
+        'POST',
+        {},
+        { id, findingId: f.id }
+      );
+      if (attempt.status === 429) {
+        prompt429 = true;
+        break;
+      }
+      assert.equal(attempt.status, 200);
+    }
+    assert.equal(prompt429, true);
+    assert.equal((await invoke(scanPrompt, `scans/${id}/prompt`, 'POST', {}, { id })).status, 429);
 
     let saw429 = false;
     for (let i = 0; i < 15; i++) {

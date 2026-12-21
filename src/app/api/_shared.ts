@@ -21,35 +21,90 @@ export function fail(status: number, message: string): never {
   throw new HttpError(status, message);
 }
 
-export function resolveAppOrigin(req: NextRequest): string {
-  const appOrigin = process.env.APP_ORIGIN?.trim();
-  if (appOrigin) return new URL(appOrigin).origin;
-  const vercelUrl = process.env.VERCEL_URL?.trim();
-  if (vercelUrl) {
-    const withScheme =
-      vercelUrl.startsWith('http://') || vercelUrl.startsWith('https://')
-        ? vercelUrl
-        : `https://${vercelUrl}`;
-    return new URL(withScheme).origin;
+function firstHeaderValue(req: NextRequest, name: string): string | undefined {
+  const value = req.headers.get(name)?.split(',')[0]?.trim();
+  return value || undefined;
+}
+
+function normalizeOriginEntry(raw: string): string {
+  const withScheme =
+    raw.startsWith('http://') || raw.startsWith('https://') ? raw : `https://${raw}`;
+  return new URL(withScheme).origin;
+}
+
+function forwardedOrigin(req: NextRequest): string | null {
+  const host = firstHeaderValue(req, 'x-forwarded-host');
+  if (!host || /[\s/@?#\\]/.test(host)) return null;
+  const rawProto = firstHeaderValue(req, 'x-forwarded-proto')?.toLowerCase();
+  const reqProto = new URL(req.url).protocol.replace(/:$/, '');
+  const proto =
+    rawProto === undefined
+      ? reqProto === 'https'
+        ? 'https'
+        : 'http'
+      : rawProto === 'http' || rawProto === 'https'
+        ? rawProto
+        : null;
+  if (!proto) return null;
+  try {
+    const parsed = new URL(`${proto}://${host}`);
+    if (
+      parsed.username ||
+      parsed.password ||
+      parsed.pathname !== '/' ||
+      parsed.search ||
+      parsed.hash
+    ) {
+      return null;
+    }
+    return parsed.origin;
+  } catch {
+    return null;
   }
-  return new URL(req.url).origin;
+}
+
+export function resolveAllowedOrigins(req: NextRequest): string[] {
+  const appOrigin = process.env.APP_ORIGIN?.trim();
+  if (appOrigin) return [new URL(appOrigin).origin];
+
+  const vercelHosts = [
+    process.env.VERCEL_URL?.trim(),
+    process.env.VERCEL_PROJECT_PRODUCTION_URL?.trim(),
+    process.env.VERCEL_BRANCH_URL?.trim(),
+  ].filter((v): v is string => Boolean(v));
+  if (vercelHosts.length > 0) {
+    return [...new Set(vercelHosts.map(normalizeOriginEntry))];
+  }
+
+  return [forwardedOrigin(req) ?? new URL(req.url).origin];
+}
+
+export function resolveAppOrigin(req: NextRequest): string {
+  const allowed = resolveAllowedOrigins(req);
+  const reqOrigin = req.headers.get('origin');
+  if (reqOrigin && allowed.includes(reqOrigin)) {
+    return reqOrigin;
+  }
+  return allowed[0];
 }
 
 export function validateOrigin(req: NextRequest): void {
   if (['GET', 'HEAD', 'OPTIONS'].includes(req.method.toUpperCase())) return;
-  const expected = resolveAppOrigin(req);
-  if (req.headers.get('origin') !== expected) {
+  const origin = req.headers.get('origin');
+  const allowed = resolveAllowedOrigins(req);
+  if (!origin || !allowed.includes(origin)) {
     fail(403, 'مصدر الطلب غير مسموح');
   }
 }
 
 export function sessionCookie(req: NextRequest, token: string, maxAge = 604800) {
   const origin = resolveAppOrigin(req);
+  const forwardedProto = firstHeaderValue(req, 'x-forwarded-proto')?.toLowerCase();
   return {
     name: SESSION_COOKIE_NAME,
     value: token,
     httpOnly: true,
-    secure: origin.startsWith('https:'),
+    secure: origin.startsWith('https:') || forwardedProto === 'https',
     sameSite: 'lax' as const,
     path: '/',
     maxAge,
@@ -216,6 +271,10 @@ export function scheduleAfter(task: () => void | Promise<unknown>): void {
   }
 }
 
+export function scrubText(value: string): string {
+  return redact(redactText(value));
+}
+
 export function errorResponse(e: unknown): NextResponse {
   const status = e instanceof HttpError ? e.status : 400;
   const raw =
@@ -224,7 +283,7 @@ export function errorResponse(e: unknown): NextResponse {
       : e instanceof Error
         ? e.message
         : 'تعذر تنفيذ الطلب';
-  return NextResponse.json({ error: redact(redactText(raw)).slice(0, 300) }, { status });
+  return NextResponse.json({ error: scrubText(raw).slice(0, 300) }, { status });
 }
 
 export async function withApiError(fn: () => Promise<NextResponse>): Promise<NextResponse> {
