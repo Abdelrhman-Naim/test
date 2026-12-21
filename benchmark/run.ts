@@ -51,20 +51,26 @@ export async function scanLocalTarget(name: string, osvMode:OsvMode = 'off', pha
     if (JSON.stringify(strip(allExpected)) !== JSON.stringify(definition.expected))
         throw new Error('Expected manifest differs from reviewed fixture definition');
     const generated=resolve(benchmarkRoot,'generated');mkdirSync(generated,{recursive:true});const fixtureRun=mkdtempSync(resolve(generated,'run-'));
-    const { root } = prepareFixture(fixtureRun, name,phase), store = new Store(':memory:'), user = store.createUser('benchmark@example.invalid', 'not-an-account'), project = store.createProject(user.id, 'Local benchmark', 'https://benchmark.example.com/');
-    store.linkRepository(user.id, project.id, { owner: 'benchmark-local', name, branch: 'main', private: false }, '');
-    store.queueScan(user.id, project.id, { kind: 'repository', dependencyAudit: osvMode!=='off' && name === 'seeded' });
-    const job = store.claimJob()!, start = performance.now();
+    const { root } = prepareFixture(fixtureRun, name, phase);
+    const store = await Store.create(':memory:');
+    const user = await store.createUser('benchmark@example.invalid', 'not-an-account');
+    const project = await store.createProject(user.id, 'Local benchmark', 'https://benchmark.example.com/');
+    await store.linkRepository(user.id, project.id, { owner: 'benchmark-local', name, branch: 'main', private: false }, '');
+    const queued = await store.queueScan(user.id, project.id, { kind: 'repository', dependencyAudit: osvMode !== 'off' && name === 'seeded' });
+    const job = (await store.startScan(queued.id))!;
+    const start = performance.now();
     try {
-        await runRepositoryJob(store, job, { reader: new LocalReader(root), requestMs: 5500, osvTransport:osv.fetch, apiHttpTransport: async () => { throw new Error('Benchmark blocks external API probing; no synthetic response supplied'); } });
-        const scan = store.ownedScan(user.id, job.id)!, result = scan.result;
+        await runRepositoryJob(store, job, { reader: new LocalReader(root), requestMs: 5500, osvTransport: osv.fetch, epssTransport: async () => ({ data: [] }), apiHttpTransport: async () => { throw new Error('Benchmark blocks external API probing; no synthetic response supplied'); } });
+        const scan = (await store.ownedScan(user.id, job.id))!;
+        const result = scan.result;
         if (!result || scan.status === 'failed')
             throw new Error('Local scanner failed');
         const actual = adaptFindings(result.findings), dependencyExpected = expected.some(e => e.category === 'dependency'), dependencyOk = result.dependencyAudit?.status === 'completed', unmeasured = dependencyExpected && !dependencyOk ? ['dependency'] : [];
-        return { target: name, kind: 'repo', status: scan.status === 'completed' && unmeasured.length === 0 ? 'completed' : 'partial', durationMs: Math.round(performance.now() - start), expectedStatus: 'curated-local', expected, actual, metrics: reportScore(expected,actual,unmeasured), unmeasuredCategories: unmeasured, toolStatus: { 'custom-0.12.0': 'ok', osv: !dependencyExpected ? 'not_applicable' : dependencyOk ? 'ok' : osvMode!=='off' ? 'incomplete' : 'not_requested', 'git-history': 'not_run_serverless', 'external-api-probes': 'not_requested' }, sourceSnapshot: result.repository?.commit, osvMode, osvDiagnostics:osv.diagnostics, ...(unmeasured.length ? { reason: osvMode!=='off' ? 'OSV incomplete: '+JSON.stringify(osv.diagnostics.length?osv.diagnostics:result.dependencyAudit?.errors)+'; dependency quality unmeasured' : 'OSV not requested; dependency quality unmeasured' } : {}) };
+        return { target: name, kind: 'repo', status: scan.status === 'completed' && unmeasured.length === 0 ? 'completed' : 'partial', durationMs: Math.round(performance.now() - start), expectedStatus: 'curated-local', expected, actual, metrics: reportScore(expected, actual, unmeasured), unmeasuredCategories: unmeasured, toolStatus: { 'custom-0.12.0': 'ok', osv: !dependencyExpected ? 'not_applicable' : dependencyOk ? 'ok' : osvMode !== 'off' ? 'incomplete' : 'not_requested', 'git-history': 'not_run_serverless', 'external-api-probes': 'not_requested' }, sourceSnapshot: result.repository?.commit, osvMode, osvDiagnostics: osv.diagnostics, ...(unmeasured.length ? { reason: osvMode !== 'off' ? 'OSV incomplete: ' + JSON.stringify(osv.diagnostics.length ? osv.diagnostics : result.dependencyAudit?.errors) + '; dependency quality unmeasured' : 'OSV not requested; dependency quality unmeasured' } : {}) };
     }
     finally {
-        store.close();rmSync(fixtureRun,{recursive:true,force:true});
+        await store.close();
+        rmSync(fixtureRun, { recursive: true, force: true });
     }
 }
 export async function scanDockerTarget(name: DockerTarget): Promise<TargetResult> {
@@ -73,8 +79,10 @@ export async function scanDockerTarget(name: DockerTarget): Promise<TargetResult
     const base = { target: name, kind: 'url' as const, expectedStatus: target.expectedStatus, ...(docker.available ? { provenance: docker.provenance } : {}), expected, actual: [] as BenchmarkFinding[], metrics: null, unmeasuredCategories: [...categories], toolStatus: { 'docker-target': 'incomplete' } };
     if (!docker.available)
         return { ...base, status: 'not_run', durationMs: null, reason: docker.reason };
-    const store = new Store(':memory:'), u = store.createUser('benchmark@example.invalid', 'not-an-account'), p = store.createProject(u.id, 'Benchmark URL', 'https://benchmark.example.com/');
-    authorizeBenchmarkProject(store, u.id, p.id, target.url);
+    const store = await Store.create(':memory:');
+    const u = await store.createUser('benchmark@example.invalid', 'not-an-account');
+    const p = await store.createProject(u.id, 'Benchmark URL', 'https://benchmark.example.com/');
+    await authorizeBenchmarkProject(store, u.id, p.id, target.url);
     const start = performance.now();
     try {
         const root = await fetchBenchmarkUrl(target.url, new URL(target.url).origin);
@@ -94,7 +102,7 @@ export async function scanDockerTarget(name: DockerTarget): Promise<TargetResult
         return { ...base, status: 'not_run', durationMs: Math.round(performance.now() - start), reason: 'Docker exists but the approved loopback target was unreachable or invalid; no quality results recorded' };
     }
     finally {
-        store.close();
+        await store.close();
     }
 }
 export function summarize(results: TargetResult[]) {

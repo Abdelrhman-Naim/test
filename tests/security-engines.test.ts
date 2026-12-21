@@ -14,7 +14,7 @@ test('lock parser uses installed exact versions, nested scoped names and dedupli
 });
 test('OSV sends names/versions only and records matched advisory details without claiming exploitability',async()=>{
  const calls:{url:string;body?:string}[]=[];const packages=[{name:'example',version:'1.2.3',file:'package-lock.json',line:5}];
- const r=await auditDependencies(packages,async(url,options)=>{calls.push({url,body:options.body});return url.endsWith('querybatch')?{results:[{vulns:[{id:'GHSA-aaaa-bbbb-cccc'}]}]}:{id:'GHSA-aaaa-bbbb-cccc',summary:'Example advisory',aliases:['CVE-2099-1234'],database_specific:{severity:'HIGH'},affected:[{package:{name:'example',ecosystem:'npm'},ranges:[{type:'SEMVER',events:[{introduced:'0'},{fixed:'1.2.4'}]}]}]};});
+ const r=await auditDependencies(packages,{fetchJson:async(url,options)=>{calls.push({url,body:options.body});return url.endsWith('querybatch')?{results:[{vulns:[{id:'GHSA-aaaa-bbbb-cccc'}]}]}:{id:'GHSA-aaaa-bbbb-cccc',summary:'Example advisory',aliases:['CVE-2099-1234'],database_specific:{severity:'HIGH'},affected:[{package:{name:'example',ecosystem:'npm'},ranges:[{type:'SEMVER',events:[{introduced:'0'},{fixed:'1.2.4'}]}]}]};},epssTransport:async()=>({data:[]})});
  assert.equal(r.status,'completed');assert.equal(r.advisories.length,1);assert.equal(r.advisories[0].severity,'high');assert.ok(calls.every(c=>c.url.startsWith('https://api.osv.dev/')));assert.ok(!calls[0].body!.includes('package-lock.json'));assert.ok(!calls[0].body!.includes('github'));
 });
 test('OSV pagination and API errors cannot be interpreted as a clean pass',async()=>{

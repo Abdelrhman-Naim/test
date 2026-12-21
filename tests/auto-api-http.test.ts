@@ -178,47 +178,59 @@ test('no running job means all scheduled metadata cases remain unattempted', asy
 });
 
 test(
-  'a normal deep scan executes automatic HTTP and schedules no A/B account tests',
-  { skip: 'Pending Task 7 async Store & allowedOrigins wiring' },
+  'a normal deep scan executes automatic HTTP for verified origins only and schedules no A/B account tests',
   async () => {
     const { Store } = await import('../src/lib/db');
     const { runRepositoryJob } = await import('../src/lib/repository/job');
     const s = await Store.create(':memory:');
-    const u = await s.createUser('auto@example.com', 'hash');
-    const p = await s.createProject(u.id, 'Site', 'https://site.example.com/');
-    await s.linkRepository(
-      u.id,
-      p.id,
-      { owner: 'acme', name: 'site', branch: 'main', private: false },
-      ''
-    );
-    const job = await s.queueScan(u.id, p.id, { kind: 'repository' });
-    const body = "const API_URL='https://sample.supabase.co'";
-    let calls = 0;
-    await runRepositoryJob(s, job, {
-      reader: {
-        snapshot: async () => ({
-          commit: 'a'.repeat(40),
-          tree: 'b'.repeat(40),
-          truncated: false,
-          excluded: 0,
-          files: [{ path: 'api.ts', size: body.length, mode: '100644', sha: 'c'.repeat(40) }],
-        }),
-        blob: async () => body,
-      },
-      apiHttpTransport: async (url, opts) => {
-        calls++;
-        assert.ok(['HEAD', 'OPTIONS'].includes(opts?.method ?? ''));
-        return page(url, opts?.method === 'HEAD' ? 401 : 204);
-      },
-    });
-    const r = (await s.ownedScan(u.id, job.id))!.result!;
-    assert.equal(calls, 2);
-    assert.equal(r.apiHttp?.attempted, 2);
-    assert.ok(!r.checks?.some((c) => c.execution?.engine.startsWith('api-read-matrix')));
-    assert.ok(!r.checks?.some((c) => ['security.api-auth', 'security.supabase-rls'].includes(c.rule)));
-    assert.equal(r.capabilities?.[0].state, 'not_requested');
-    await s.close();
+    try {
+      const u = await s.createUser('auto@example.com', 'hash');
+      const p = await s.createProject(u.id, 'Site', 'https://site.example.com/');
+      await s.verifyProject(u.id, p.id);
+      await s.linkRepository(
+        u.id,
+        p.id,
+        { owner: 'acme', name: 'site', branch: 'main', private: false },
+        ''
+      );
+      const queued = await s.queueScan(u.id, p.id, { kind: 'repository' });
+      const job = (await s.startScan(queued.id))!;
+      const body = "fetch('/api/health'); const API_URL='https://sample.supabase.co';";
+      const probed: string[] = [];
+      await runRepositoryJob(s, job, {
+        reader: {
+          snapshot: async () => ({
+            commit: 'a'.repeat(40),
+            tree: 'b'.repeat(40),
+            truncated: false,
+            excluded: 0,
+            files: [{ path: 'api.ts', size: body.length, mode: '100644', sha: 'c'.repeat(40) }],
+          }),
+          blob: async () => body,
+        },
+        apiHttpTransport: async (url, opts) => {
+          probed.push(url);
+          assert.ok(['HEAD', 'OPTIONS'].includes(opts?.method ?? ''));
+          return page(url, opts?.method === 'HEAD' ? 401 : 204);
+        },
+      });
+      const r = (await s.ownedScan(u.id, job.id))!.result!;
+      assert.equal(probed.length, 2);
+      assert.ok(probed.every((url) => url.startsWith('https://site.example.com/')));
+      assert.equal(r.apiHttp?.attempted, 2);
+      assert.equal(r.apiHttp?.excluded, 1);
+      assert.equal(
+        r.services.find((svc) => svc.origin === 'https://sample.supabase.co')?.status,
+        'observed_reference'
+      );
+      assert.ok(!r.checks?.some((c) => c.execution?.engine.startsWith('api-read-matrix')));
+      assert.ok(
+        !r.checks?.some((c) => ['security.api-auth', 'security.supabase-rls'].includes(c.rule))
+      );
+      assert.equal(r.capabilities?.[0].state, 'not_requested');
+    } finally {
+      await s.close();
+    }
   }
 );
 
@@ -284,36 +296,55 @@ test('DNS lookup wait aborts immediately instead of exceeding the metadata reque
 });
 
 test(
-  'URL scans expose real automatic HTTP attempts without identity-matrix placeholders',
-  { skip: 'Pending Task 7 async Store & allowedOrigins wiring' },
+  'URL scans probe verified same-origin APIs only and leave unverified third-party origins as observed_reference',
   async () => {
     const { Store } = await import('../src/lib/db');
     const { runJob } = await import('../src/lib/jobs');
     const s = await Store.create(':memory:');
-    const u = await s.createUser('urlmeta@example.com', 'hash');
-    const p = await s.createProject(u.id, 'Site', 'https://site.example.com/');
-    await s.verifyProject(u.id, p.id);
-    const job = await s.queueScan(u.id, p.id, { mode: 'quick', maxPages: 1 });
-    const body = '<html><script>fetch("https://api.example.com/resource")</script></html>';
-    await runJob(
-      s,
-      job,
-      async (url) => ({
-        url,
-        body,
-        status: 200,
-        headers: { 'content-type': 'text/html' },
-        bytes: body.length,
-        elapsedMs: 1,
-      }),
-      0,
-      {
-        apiHttpTransport: async (url, opts) => page(url, opts?.method === 'HEAD' ? 200 : 204),
-      }
-    );
-    const r = (await s.ownedScan(u.id, job.id))!.result!;
-    assert.equal(r.apiHttp?.attempted, 2);
-    assert.ok(!r.checks?.some((c) => ['security.api-auth', 'security.supabase-rls', 'security.api-baseline'].includes(c.rule)));
-    await s.close();
+    try {
+      const u = await s.createUser('urlmeta@example.com', 'hash');
+      const p = await s.createProject(u.id, 'Site', 'https://site.example.com/');
+      await s.verifyProject(u.id, p.id);
+      const queued = await s.queueScan(u.id, p.id, { mode: 'quick', maxPages: 1 });
+      const job = (await s.startScan(queued.id))!;
+      const body =
+        '<html><script>fetch("/api/resource"); fetch("https://api.example.com/resource");</script></html>';
+      const probed: string[] = [];
+      await runJob(
+        s,
+        job,
+        async (url) => ({
+          url,
+          body,
+          status: 200,
+          headers: { 'content-type': 'text/html' },
+          bytes: body.length,
+          elapsedMs: 1,
+        }),
+        0,
+        {
+          crtshTransport: async () => '[]',
+          apiHttpTransport: async (url, opts) => {
+            probed.push(url);
+            return page(url, opts?.method === 'HEAD' ? 200 : 204);
+          },
+        }
+      );
+      const r = (await s.ownedScan(u.id, job.id))!.result!;
+      assert.equal(r.apiHttp?.attempted, 2);
+      assert.equal(r.apiHttp?.excluded, 1);
+      assert.ok(probed.every((url) => url.startsWith('https://site.example.com/')));
+      assert.equal(
+        r.services.find((svc) => svc.origin === 'https://api.example.com')?.status,
+        'observed_reference'
+      );
+      assert.ok(
+        !r.checks?.some((c) =>
+          ['security.api-auth', 'security.supabase-rls', 'security.api-baseline'].includes(c.rule)
+        )
+      );
+    } finally {
+      await s.close();
+    }
   }
 );

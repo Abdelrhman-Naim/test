@@ -13,22 +13,22 @@ import {Store} from '../src/lib/db';import {runRepositoryJob} from '../src/lib/r
 test('real Worker persistence/log/API result boundaries contain no complete parser secret',async()=>{
  const root=await mkdtemp(join(tmpdir(),'secret-boundary-')),before={...process.env};
  Object.assign(process.env,{BENCHMARK_MODE:'1',NODE_ENV:'test'});
- const store=new Store(':memory:');
+ const store=await Store.create(':memory:');
  try{
   await mkdir(join(root,'public'),{recursive:true});
   await writeFile(join(root,'index.ts'),'export const ordinary = true;');
   await writeFile(join(root,'public','deleted-secret.js'),'export const key = "\u0073k_live_FAKEONLYNOTREALCREDENTIAL1234";');
-  const user=store.createUser('secret-boundary@example.invalid','test-password'),p=store.createProject(user.id,'secret-boundary','https://example.com');
-  store.linkRepository(user.id,p.id,{owner:'fixture',name:'repo',branch:'main',private:false},'');
-  store.queueScan(user.id,p.id,{kind:'repository'});
-  const job=store.claimJob()!;
+  const user=await store.createUser('secret-boundary@example.invalid','test-password'),p=await store.createProject(user.id,'secret-boundary','https://example.com');
+  await store.linkRepository(user.id,p.id,{owner:'fixture',name:'repo',branch:'main',private:false},'');
+  const queued=await store.queueScan(user.id,p.id,{kind:'repository'});
+  const job=(await store.startScan(queued.id))!;
   await runRepositoryJob(store,job,{reader:new LocalReader(root)});
-  const api=store.ownedScan(user.id,job.id)!;
+  const api=(await store.ownedScan(user.id,job.id))!;
   assert.ok(api.result?.findings.some(f=>f.file==='public/deleted-secret.js'));
-  const db=store.db.prepare('SELECT result,stage,error FROM scans WHERE id=?').get(job.id);
+  const db=(await store.db.execute({sql:'SELECT summary_json,stage,error FROM scans WHERE id=?',args:[job.id]})).rows[0];
   for(const value of [db,api,api.result?.events])assert.ok(!JSON.stringify(value).includes('\u0073k_live_FAKEONLYNOTREALCREDENTIAL1234'));
   assert.ok(JSON.stringify(api).includes('sk_l********1234'));
- }finally{store.close();process.env=before;await rm(root,{recursive:true,force:true});}
+ }finally{await store.close();process.env=before;await rm(root,{recursive:true,force:true});}
 });
 import {markdownReport} from '../src/lib/prompts';
 test('failed local secret sources are explicitly incomplete in downloaded reports',()=>{const result:ScanResult={engine:'fixture',findings:[],services:[],coverage:[],pages:[],errors:[],scope:'https://example.com',secretTools:[{tool:'bundle',state:'incomplete',findings:[]}]};const scan={id:'fixture',status:'completed',result,created_at:0,stage:'done'} as Scan;assert.ok(markdownReport(scan).includes('bundle | incomplete'));});
