@@ -4,8 +4,11 @@ import { mkdtempSync, rmSync, readdirSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createHash } from 'node:crypto';
-import { Store } from '../src/lib/db';
+import { NextRequest } from 'next/server';
+import { getStore } from '../src/lib/db';
 import { runRepositoryJob } from '../src/lib/repository/job';
+import { GET as getState } from '../src/app/api/state/route.ts';
+import { GET as getScan } from '../src/app/api/scans/[id]/route.ts';
 
 // Deliberately fake provider-format values. Exercise real worker and real Store/libSQL
 // boundaries with no simulated API response.
@@ -37,7 +40,8 @@ test('real scan path persists normalized findings and exposes no full secret to 
     });
   }
 
-  const store = await Store.create(dbPath);
+  process.env.TURSO_DATABASE_URL = dbPath;
+  const store = await getStore();
   try {
     const user = await store.createUser('secret-boundary@example.com', 'fixture-password-hash');
     const project = await store.createProject(user.id, 'Boundary', 'https://example.com');
@@ -80,13 +84,27 @@ test('real scan path persists normalized findings and exposes no full secret to 
     assert.ok(snapshots.length > 0);
     assert.ok(scan.result!.events!.length > 0);
 
-    // TODO(Task 9): also exercise modular GET /api/state handler once [...path]/route.ts is replaced.
-    const apiBody = JSON.stringify({
-      projects: await store.projects(user.id),
-      scans: await store.scans(user.id),
-      repositories: await store.repositories(user.id),
-    });
-    assert.ok(JSON.parse(apiBody).scans.some((s: { id: string }) => s.id === job.id));
+    const sessionToken = await store.createSession(user.id);
+    const cookieHeader = `aegis_session=${sessionToken}`;
+    const stateRes = await getState(
+      new NextRequest('http://localhost:3000/api/state', {
+        headers: { Cookie: cookieHeader },
+      })
+    );
+    assert.equal(stateRes.status, 200);
+    const stateBody = await stateRes.text();
+    assert.ok(JSON.parse(stateBody).scans.some((s: { id: string }) => s.id === job.id));
+
+    const scanRes = await getScan(
+      new NextRequest(`http://localhost:3000/api/scans/${job.id}`, {
+        headers: { Cookie: cookieHeader },
+      }),
+      { params: Promise.resolve({ id: job.id }) }
+    );
+    assert.equal(scanRes.status, 200);
+    const scanBody = await scanRes.text();
+    assert.equal(JSON.parse(scanBody).scan.id, job.id);
+    const apiBody = stateBody + '\n' + scanBody;
 
     const dbDump = JSON.stringify({
       scans: (await store.db.execute('SELECT * FROM scans')).rows,

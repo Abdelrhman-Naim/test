@@ -412,3 +412,200 @@ test('cancellation during GitHub discovery preserves planned case cancellation r
     await s.close();
   }
 });
+
+test('route-level CSRF, auth cookies/rate-limit, suppress/restore, status payload, and cross-account 404 isolation', async () => {
+  process.env.TURSO_DATABASE_URL = ':memory:';
+  const { NextRequest } = await import('next/server');
+  const { getStore } = await import('../src/lib/db');
+  const { POST: register } = await import('../src/app/api/auth/register/route.ts');
+  const { POST: login } = await import('../src/app/api/auth/login/route.ts');
+  const { POST: logout } = await import('../src/app/api/auth/logout/route.ts');
+  const { POST: createProject } = await import('../src/app/api/projects/route.ts');
+  const { DELETE: deleteProject } = await import('../src/app/api/projects/[id]/route.ts');
+  const { POST: createDemo } = await import('../src/app/api/demo/route.ts');
+  const { GET: getScan } = await import('../src/app/api/scans/[id]/route.ts');
+  const { GET: getScanStatus } = await import('../src/app/api/scans/[id]/status/route.ts');
+  const { GET: exportScan } = await import('../src/app/api/scans/[id]/export/route.ts');
+  const { POST: scanPrompt } = await import('../src/app/api/scans/[id]/prompt/route.ts');
+  const {
+    POST: suppressFinding,
+    DELETE: restoreFinding,
+  } = await import('../src/app/api/scans/[id]/findings/[findingId]/suppress/route.ts');
+
+  const base = 'http://localhost:3000';
+  const callRoute = async (
+    fn: (req: InstanceType<typeof NextRequest>, ctx: any) => Promise<Response>,
+    path: string,
+    method: string,
+    cookie: string,
+    body?: unknown,
+    params: Record<string, string> = {},
+    headers: Record<string, string> = {}
+  ) => {
+    const req = new NextRequest(`${base}/api/${path}`, {
+      method,
+      headers: {
+        ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}),
+        ...(!['GET', 'HEAD'].includes(method) ? { Origin: base } : {}),
+        ...(cookie ? { Cookie: cookie } : {}),
+        ...headers,
+      },
+      body: body !== undefined ? JSON.stringify(body) : undefined,
+    });
+    const res = await fn(req, { params: Promise.resolve(params) });
+    return { status: res.status, headers: res.headers, data: await res.json() };
+  };
+
+  try {
+    // 1. CSRF rejection on cross-origin POST and DELETE
+    assert.equal(
+      (
+        await callRoute(
+          register,
+          'auth/register',
+          'POST',
+          '',
+          { email: 'csrf@example.com', password: 'password-12345' },
+          {},
+          { Origin: 'https://attacker.example' }
+        )
+      ).status,
+      403
+    );
+
+    // 2. Register + login + logout cookie attributes + rate limiting
+    const regA = await callRoute(register, 'auth/register', 'POST', '', {
+      email: 'owner-a@example.com',
+      password: 'password-12345',
+    });
+    assert.equal(regA.status, 200);
+    const setCookieA = regA.headers.get('set-cookie') ?? '';
+    assert.match(setCookieA, /HttpOnly/i);
+    assert.match(setCookieA, /SameSite=lax/i);
+    const cookieA = setCookieA.split(';')[0];
+
+    const proj = await callRoute(createProject, 'projects', 'POST', cookieA, {
+      name: 'Access Project',
+      url: 'https://example.com',
+    });
+    assert.equal(proj.status, 200);
+    const projectId = proj.data.project.id as string;
+
+    const demo = await callRoute(createDemo, 'demo', 'POST', cookieA, {});
+    assert.equal(demo.status, 200);
+    const scanId = demo.data.scan.id as string;
+    const findingId = demo.data.scan.result.findings[0].id as string;
+
+    // 3. Lightweight status payload
+    const statusRes = await callRoute(getScanStatus, `scans/${scanId}/status`, 'GET', cookieA, undefined, {
+      id: scanId,
+    });
+    assert.equal(statusRes.status, 200);
+    assert.equal(statusRes.data.id, scanId);
+    assert.ok(Array.isArray(statusRes.data.events));
+    assert.ok(statusRes.data.events.length <= 15);
+    assert.equal('findings' in statusRes.data, false);
+    assert.equal('checks' in statusRes.data, false);
+
+    // 4. Suppress and restore finding
+    const sup = await callRoute(
+      suppressFinding,
+      `scans/${scanId}/findings/${findingId}/suppress`,
+      'POST',
+      cookieA,
+      { reason: 'Reviewed' },
+      { id: scanId, findingId }
+    );
+    assert.equal(sup.status, 200);
+    const afterSup = await callRoute(getScan, `scans/${scanId}`, 'GET', cookieA, undefined, { id: scanId });
+    assert.equal(
+      afterSup.data.scan.result.findings.find((x: { id: string }) => x.id === findingId)?.status,
+      'suppressed'
+    );
+
+    const rest = await callRoute(
+      restoreFinding,
+      `scans/${scanId}/findings/${findingId}/suppress`,
+      'DELETE',
+      cookieA,
+      {},
+      { id: scanId, findingId }
+    );
+    assert.equal(rest.status, 200);
+    const afterRest = await callRoute(getScan, `scans/${scanId}`, 'GET', cookieA, undefined, { id: scanId });
+    assert.equal(
+      afterRest.data.scan.result.findings.find((x: { id: string }) => x.id === findingId)?.status,
+      'open'
+    );
+
+    // 5. Cross-account isolation for User B
+    const regB = await callRoute(register, 'auth/register', 'POST', '', {
+      email: 'owner-b@example.com',
+      password: 'password-67890',
+    });
+    assert.equal(regB.status, 200);
+    const cookieB = (regB.headers.get('set-cookie') ?? '').split(';')[0];
+
+    assert.equal(
+      (await callRoute(deleteProject, `projects/${projectId}`, 'DELETE', cookieB, {}, { id: projectId })).status,
+      404
+    );
+    assert.equal(
+      (await callRoute(getScanStatus, `scans/${scanId}/status`, 'GET', cookieB, undefined, { id: scanId }))
+        .status,
+      404
+    );
+    assert.equal(
+      (
+        await callRoute(
+          suppressFinding,
+          `scans/${scanId}/findings/${findingId}/suppress`,
+          'POST',
+          cookieB,
+          {},
+          { id: scanId, findingId }
+        )
+      ).status,
+      404
+    );
+    assert.equal(
+      (
+        await callRoute(
+          restoreFinding,
+          `scans/${scanId}/findings/${findingId}/suppress`,
+          'DELETE',
+          cookieB,
+          {},
+          { id: scanId, findingId }
+        )
+      ).status,
+      404
+    );
+    assert.equal(
+      (await callRoute(exportScan, `scans/${scanId}/export`, 'GET', cookieB, undefined, { id: scanId })).status,
+      404
+    );
+    assert.equal(
+      (await callRoute(scanPrompt, `scans/${scanId}/prompt`, 'POST', cookieB, {}, { id: scanId })).status,
+      404
+    );
+
+    // Logout & brute force rate-limit
+    const out = await callRoute(logout, 'auth/logout', 'POST', cookieA, {});
+    assert.equal(out.status, 200);
+    let limited = false;
+    for (let i = 0; i < 15; i++) {
+      const attempt = await callRoute(login, 'auth/login', 'POST', '', {
+        email: 'ratelimit@example.com',
+        password: 'wrong-password-1234',
+      });
+      if (attempt.status === 429) {
+        limited = true;
+        break;
+      }
+    }
+    assert.equal(limited, true);
+  } finally {
+    await (await getStore()).close();
+  }
+});
