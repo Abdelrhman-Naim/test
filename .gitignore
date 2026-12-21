@@ -5,6 +5,7 @@ node_modules/
 data/
 *.tsbuildinfo
 .superpowers/
+.worktrees/
 artifacts/
 benchmark/generated/
 benchmark/runs/
