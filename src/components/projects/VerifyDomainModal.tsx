@@ -1,6 +1,7 @@
 'use client';
 
 // 1. Imports
+import { useState } from 'react';
 import { Copy, FileCode2, ShieldCheck } from 'lucide-react';
 import Modal from '@/components/modal';
 import { useI18n } from '@/lib/i18n';
@@ -13,7 +14,6 @@ const WELL_KNOWN_PATH = '/.well-known/aegis-audit.txt';
 export type VerifyDomainModalProps = {
   project: Project;
   busy: string;
-  error: string;
   onClose: () => void;
   onCopy: (text: string) => Promise<void>;
   onVerify: (method: 'file' | 'dns') => Promise<void>;
@@ -59,16 +59,25 @@ function TokenCopyBox({
 export default function VerifyDomainModal({
   project,
   busy,
-  error,
   onClose,
   onCopy,
   onVerify,
 }: VerifyDomainModalProps) {
   const { t } = useI18n();
+  const [localError, setLocalError] = useState('');
   const { fileUrl, dnsHost } = buildVerificationUrls(project.url);
 
+  async function handleVerify(method: 'file' | 'dns') {
+    setLocalError('');
+    try {
+      await onVerify(method);
+    } catch (e) {
+      setLocalError(e instanceof Error ? e.message : t.errors.actionFailed);
+    }
+  }
+
   return (
-    <Modal error={error} title={t.projects.verifyTitle} subtitle={project.name} onClose={onClose}>
+    <Modal error={localError} title={t.projects.verifyTitle} subtitle={project.name} onClose={onClose}>
       <div className="verify-options">
         <h3>
           <FileCode2 size={18} /> {t.projects.verifyFileHeading}
@@ -84,7 +93,7 @@ export default function VerifyDomainModal({
           type="button"
           className="primary wide"
           disabled={!!busy}
-          onClick={() => void onVerify('file')}
+          onClick={() => void handleVerify('file')}
         >
           <ShieldCheck size={17} /> {t.projects.verifyFileBtn}
         </button>
@@ -96,7 +105,7 @@ export default function VerifyDomainModal({
           type="button"
           className="secondary wide"
           disabled={!!busy}
-          onClick={() => void onVerify('dns')}
+          onClick={() => void handleVerify('dns')}
         >
           {t.projects.verifyDnsBtn}
         </button>

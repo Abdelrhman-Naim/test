@@ -68,7 +68,7 @@
   .auth-story { min-height: 0; padding: 24px; padding-inline-end: 122px; }
   .auth-panel { padding: 36px 24px 40px; }
   .auth-form h2 { font-size: 29px; }
-  .auth-theme { top: 20px; left: 16px; }
+  .auth-theme { top: 20px; inset-inline-end: 16px; inset-inline-start: auto; }
 }
 @media (max-width: 740px) {
   .auth-story .brand { gap: 8px; }

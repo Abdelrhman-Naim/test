@@ -5,12 +5,8 @@ import React from 'react';
 import {
   Activity,
   AlertTriangle,
-  ArrowUpLeft,
-  ArrowUpRight,
   Check,
   ChevronDown,
-  ChevronLeft,
-  ChevronRight,
   Command,
   FileSearch,
   FolderKanban,
@@ -27,6 +23,7 @@ import {
   ShieldCheck,
   X,
 } from 'lucide-react';
+import { DirectionArrow } from '@/components/shared/ui-helpers';
 import ThemeToggle from '@/components/theme-toggle';
 import { useI18n, type AppTab } from '@/lib/i18n';
 
@@ -124,7 +121,6 @@ function SidebarNav({
   onLogout: () => void;
 }) {
   const { t, dir } = useI18n();
-  const UpArrow = dir === 'rtl' ? ArrowUpLeft : ArrowUpRight;
   const initial = (userEmail[0] ?? 'A').toUpperCase();
 
   return (
@@ -174,7 +170,7 @@ function SidebarNav({
           <b>{t.shell.betaCardTitle}</b>
           <p>{t.shell.betaCardBody}</p>
           <button type="button" onClick={() => onTab('settings')}>
-            {t.shell.betaCardCta} <UpArrow size={15} />
+            {t.shell.betaCardCta} <DirectionArrow dir={dir} kind="up" size={15} />
           </button>
         </div>
         <button type="button" className="user-row" title={t.shell.logoutTitle} onClick={onLogout}>
@@ -200,13 +196,12 @@ function TopBar({
   preview: boolean;
 }) {
   const { t, dir } = useI18n();
-  const BreadcrumbArrow = dir === 'rtl' ? ChevronLeft : ChevronRight;
   const workerText = getWorkerBadgeLabel(preview, workerOnline, t.shell);
 
   return (
     <header className="topbar">
       <div className="breadcrumb">
-        {t.shell.breadcrumbRoot} <BreadcrumbArrow size={13} /> <b>{t.shell.nav[tab]}</b>
+        {t.shell.breadcrumbRoot} <DirectionArrow dir={dir} kind="chevron" size={13} /> <b>{t.shell.nav[tab]}</b>
       </div>
       <div className="top-actions">
         <LanguageToggle />
@@ -230,7 +225,6 @@ function TopBar({
 
 function WorkflowStepper({ tab, onTab }: { tab: AppTab; onTab: (tab: AppTab) => void }) {
   const { t, dir } = useI18n();
-  const StepArrow = dir === 'rtl' ? ChevronLeft : ChevronRight;
 
   return (
     <nav className="workflow-nav" aria-label={t.shell.workflowAria}>
@@ -241,7 +235,7 @@ function WorkflowStepper({ tab, onTab }: { tab: AppTab; onTab: (tab: AppTab) => 
       >
         <span>01</span> {t.shell.workflowSteps.projects}
       </button>
-      <StepArrow size={14} />
+      <DirectionArrow dir={dir} kind="chevron" size={14} />
       <button
         type="button"
         onClick={() => onTab('activity')}
@@ -249,7 +243,7 @@ function WorkflowStepper({ tab, onTab }: { tab: AppTab; onTab: (tab: AppTab) => 
       >
         <span>02</span> {t.shell.workflowSteps.activity}
       </button>
-      <StepArrow size={14} />
+      <DirectionArrow dir={dir} kind="chevron" size={14} />
       <button
         type="button"
         onClick={() => onTab('overview')}
@@ -257,7 +251,7 @@ function WorkflowStepper({ tab, onTab }: { tab: AppTab; onTab: (tab: AppTab) => 
       >
         <span>03</span> {t.shell.workflowSteps.overview}
       </button>
-      <StepArrow size={14} />
+      <DirectionArrow dir={dir} kind="chevron" size={14} />
       <button
         type="button"
         onClick={() => onTab('reports')}
@@ -290,7 +284,6 @@ export default function AppShell({
   children,
 }: AppShellProps) {
   const { t, dir } = useI18n();
-  const UpArrow = dir === 'rtl' ? ArrowUpLeft : ArrowUpRight;
   const header = t.shell.pageHeaders[tab];
   const showEngineDiagnostic = !preview && (tab === 'activity' || tab === 'settings');
 
@@ -365,7 +358,7 @@ export default function AppShell({
                 <p>{activeScan.stage}</p>
               </div>
               <button type="button" className="secondary" onClick={() => onTab('activity')}>
-                {t.shell.followScanBtn} <UpArrow size={15} />
+                {t.shell.followScanBtn} <DirectionArrow dir={dir} kind="up" size={15} />
               </button>
             </div>
           )}

@@ -373,6 +373,13 @@ export type Dictionary = {
     repoFindingsTitle: string;
     repoCommit: string;
     repoFilesHeader: string;
+    repoFileStatuses: {
+      analyzed: string;
+      excluded: string;
+      unavailable: string;
+    };
+    repoFileStaticDefault: string;
+    warningsCountLabel: string;
     secretToolsTitle: string;
     secretFindingsCount: string;
     bundlePromptTitle: string;
@@ -430,6 +437,13 @@ export type Dictionary = {
     aiExplainBtn: string;
     aiBadge: string;
     aiPreviewHint: string;
+    providers: {
+      gemini: string;
+      groq: string;
+      ollama: string;
+      fallback: string;
+    };
+    percentileSuffix: string;
     fixPromptTitle: string;
     promptTemplateNote: string;
     patchNotImplementedNote: string;
@@ -466,6 +480,7 @@ export type Dictionary = {
   settings: {
     aiCardTitle: string;
     aiCardDesc: string;
+    serverSideBadge: string;
     providerLabel: string;
     modelLabel: string;
     capabilityLabel: string;

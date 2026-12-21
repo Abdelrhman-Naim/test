@@ -30,6 +30,16 @@ function buildRepoSummary(
   return `${visibility} · ${auth}`;
 }
 
+function resolveEditButtonLabel(
+  preview: boolean,
+  editing: boolean,
+  labels: { previewLinkBtn: string; cancel: string; changeLinkBtn: string },
+): string {
+  if (preview) return labels.previewLinkBtn;
+  if (editing) return labels.cancel;
+  return labels.changeLinkBtn;
+}
+
 // 5. Sub-components
 function ConnectedRepoCard({
   link,
@@ -50,6 +60,11 @@ function ConnectedRepoCard({
 }) {
   const { t } = useI18n();
   const metaText = buildRepoSummary(link, t.repository);
+  const editLabel = resolveEditButtonLabel(preview, editing, {
+    previewLinkBtn: t.repository.previewLinkBtn,
+    cancel: t.common.cancel,
+    changeLinkBtn: t.repository.changeLinkBtn,
+  });
 
   return (
     <div className="repository-connected">
@@ -65,7 +80,7 @@ function ConnectedRepoCard({
           <Play size={15} /> {t.repository.scanRepoBtn}
         </button>
         <button type="button" className="secondary" disabled={!!busy} onClick={onToggleEdit}>
-          {preview ? t.repository.previewLinkBtn : editing ? t.common.cancel : t.repository.changeLinkBtn}
+          {editLabel}
         </button>
         <button type="button" className="secondary" disabled={!!busy || preview} onClick={onDisconnect}>
           <Unplug size={15} /> {t.repository.unlinkBtn}

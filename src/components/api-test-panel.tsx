@@ -54,6 +54,7 @@ function TextInputField({
   placeholder,
   secret,
   required,
+  disabled,
   onChange,
 }: {
   label: string;
@@ -61,6 +62,7 @@ function TextInputField({
   placeholder: string;
   secret: boolean;
   required: boolean;
+  disabled: boolean;
   onChange: (next: string) => void;
 }) {
   return (
@@ -73,6 +75,7 @@ function TextInputField({
         value={value}
         placeholder={placeholder}
         required={required}
+        disabled={disabled}
         maxLength={secret ? 4096 : 1500}
         onChange={(e) => onChange(e.target.value)}
       />
@@ -196,12 +199,17 @@ export default function ApiTestPanel({ project, config, preview, onChanged }: Ap
             placeholder={fields.origin.placeholder}
             secret={fields.origin.secret}
             required
+            disabled={preview}
             onChange={(v) => updateField('origin', v)}
           />
 
           <label>
             {t.apiTest.resourceKindLabel}
-            <select value={form.kind} onChange={(e) => updateField('kind', e.target.value)}>
+            <select
+              value={form.kind}
+              disabled={preview}
+              onChange={(e) => updateField('kind', e.target.value)}
+            >
               <option value="api">{t.apiTest.kinds.api}</option>
               <option value="supabase">{t.apiTest.kinds.supabase}</option>
               <option value="storage">{t.apiTest.kinds.storage}</option>
@@ -216,6 +224,7 @@ export default function ApiTestPanel({ project, config, preview, onChanged }: Ap
               placeholder={fields[key].placeholder}
               secret={fields[key].secret}
               required={key !== 'publicKey'}
+              disabled={preview}
               onChange={(v) => updateField(key, v)}
             />
           ))}
@@ -230,6 +239,7 @@ export default function ApiTestPanel({ project, config, preview, onChanged }: Ap
               placeholder={fields[key].placeholder}
               secret={fields[key].secret}
               required
+              disabled={preview}
               onChange={(v) => updateField(key, v)}
             />
           ))}
@@ -240,6 +250,7 @@ export default function ApiTestPanel({ project, config, preview, onChanged }: Ap
             <input
               type="checkbox"
               checked={form.staging}
+              disabled={preview}
               onChange={(e) => updateField('staging', e.target.checked)}
             />
             <span>{t.apiTest.stagingCheckbox}</span>

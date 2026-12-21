@@ -31,7 +31,6 @@ export type NewScanModalProps = {
   initialKind?: 'url' | 'repository';
   preview: boolean;
   busy: string;
-  error: string;
   onClose: () => void;
   onGoToRepos: () => void;
   onSubmit: (payload: NewScanPayload) => Promise<void>;
@@ -274,7 +273,6 @@ export default function NewScanModal({
   initialKind = 'url',
   preview,
   busy,
-  error,
   onClose,
   onGoToRepos,
   onSubmit,
@@ -288,6 +286,7 @@ export default function NewScanModal({
   const [runtimeSecurity, setRuntimeSecurity] = useState(false);
   const [apiTests, setApiTests] = useState(false);
   const [authorized, setAuthorized] = useState(false);
+  const [localError, setLocalError] = useState('');
 
   const selectedProject = projects.find((p) => p.id === scanProject);
   const domainVerified = (selectedProject?.verified_until ?? 0) > Date.now();
@@ -299,22 +298,27 @@ export default function NewScanModal({
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
-    await onSubmit(
-      buildPayload({
-        scanProject,
-        authorized,
-        scanKind,
-        crawlMode,
-        crawlLimit,
-        dependencyAudit,
-        runtimeSecurity,
-        apiTests,
-      }),
-    );
+    setLocalError('');
+    try {
+      await onSubmit(
+        buildPayload({
+          scanProject,
+          authorized,
+          scanKind,
+          crawlMode,
+          crawlLimit,
+          dependencyAudit,
+          runtimeSecurity,
+          apiTests,
+        }),
+      );
+    } catch (err) {
+      setLocalError(err instanceof Error ? err.message : t.errors.actionFailed);
+    }
   }
 
   return (
-    <Modal error={error} title={t.scans.modalTitle} subtitle={t.scans.modalSubtitle} onClose={onClose}>
+    <Modal error={localError} title={t.scans.modalTitle} subtitle={t.scans.modalSubtitle} onClose={onClose}>
       <form onSubmit={(e) => void handleSubmit(e)}>
         <label>
           {t.scans.projectLabel}

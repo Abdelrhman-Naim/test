@@ -3,8 +3,6 @@
 // 1. Imports
 import {
   Activity,
-  ArrowUpLeft,
-  ArrowUpRight,
   CheckCircle2,
   Clock,
   FileCode2,
@@ -12,19 +10,17 @@ import {
   LoaderCircle,
   TriangleAlert,
 } from 'lucide-react';
+import { DirectionArrow, formatTime } from '@/components/shared/ui-helpers';
 import { useI18n, type Dictionary } from '@/lib/i18n';
 import type { CrawlState, Scan, ScanEvent, ScanResult } from '@/lib/types';
 
 // 2. Config / Constants
-const TIME_OPTIONS: Intl.DateTimeFormatOptions = {
-  hour: '2-digit',
-  minute: '2-digit',
-  second: '2-digit',
-};
+const ACTIVE_STATUS_EVENT = 'running';
 
 // 3. Types
 export type ScanProgressViewProps = {
   scan?: Scan;
+  liveEvents?: ScanEvent[];
   workerOnline: boolean;
   onResults: () => void;
   onCancel: () => void;
@@ -69,10 +65,6 @@ function resolveStopLabel(
 ): string {
   if (!reason) return inProgress;
   return stops[reason] ?? inProgress;
-}
-
-function formatTime(at: number, lang: 'en' | 'ar'): string {
-  return new Intl.DateTimeFormat(lang, TIME_OPTIONS).format(at);
 }
 
 // 5. Sub-components
@@ -186,20 +178,20 @@ function EventTimeline({
 // 6. Main Component
 export default function ScanProgressView({
   scan,
+  liveEvents,
   workerOnline,
   onResults,
   onCancel,
 }: ScanProgressViewProps) {
   const { t, lang, dir } = useI18n();
-  const UpArrow = dir === 'rtl' ? ArrowUpLeft : ArrowUpRight;
 
   const running = scan?.status === 'running';
   const queued = scan?.status === 'queued';
   const active = running || queued;
   const isRepo = scan?.kind === 'repository';
-  const events = scan?.result?.events ?? [];
+  const events = liveEvents?.length ? liveEvents : (scan?.result?.events ?? []);
   const latest = events.at(-1);
-  const current = latest?.status === 'running' ? latest : undefined;
+  const current = latest?.status === ACTIVE_STATUS_EVENT ? latest : undefined;
 
   return (
     <section className="activity-center" aria-label={t.progress.ariaLabel}>
@@ -237,7 +229,7 @@ export default function ScanProgressView({
             ) : (
               scan.result && (
                 <button type="button" className="primary" onClick={onResults}>
-                  {t.progress.viewResultsBtn} <UpArrow size={16} />
+                  {t.progress.viewResultsBtn} <DirectionArrow dir={dir} kind="up" size={16} />
                 </button>
               )
             )}

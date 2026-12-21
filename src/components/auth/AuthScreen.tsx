@@ -3,10 +3,6 @@
 // 1. Imports
 import { useState } from 'react';
 import {
-  ArrowLeft,
-  ArrowRight,
-  ArrowUpLeft,
-  ArrowUpRight,
   Code2,
   Globe,
   Languages,
@@ -15,6 +11,7 @@ import {
   Shield,
   ShieldCheck,
 } from 'lucide-react';
+import { DirectionArrow } from '@/components/shared/ui-helpers';
 import ThemeToggle from '@/components/theme-toggle';
 import { useI18n } from '@/lib/i18n';
 
@@ -147,8 +144,6 @@ function AuthFormPanel({
   onSubmit: (e: React.FormEvent) => void;
 }) {
   const { t, dir } = useI18n();
-  const SubmitArrow = dir === 'rtl' ? ArrowLeft : ArrowRight;
-  const DemoArrow = dir === 'rtl' ? ArrowUpLeft : ArrowUpRight;
 
   return (
     <section className="auth-panel" aria-label={t.auth.ariaLabel}>
@@ -209,13 +204,13 @@ function AuthFormPanel({
           )}
 
           <button disabled={!!busy} className="primary wide" type="submit">
-            {busy ? <LoaderCircle className="spin" size={18} /> : <SubmitArrow size={18} />}
+            {busy ? <LoaderCircle className="spin" size={18} /> : <DirectionArrow dir={dir} kind="arrow" size={18} />}
             {mode === 'register' ? t.auth.registerSubmit : t.auth.loginSubmit}
           </button>
         </form>
 
         <a className="preview-link" href="/demo">
-          {t.auth.demoLink} <DemoArrow size={15} />
+          {t.auth.demoLink} <DirectionArrow dir={dir} kind="up" size={15} />
         </a>
 
         <p className="auth-note">

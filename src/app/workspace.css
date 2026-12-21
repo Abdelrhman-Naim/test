@@ -413,6 +413,10 @@ textarea {
   box-shadow: var(--shadow);
 }
 
+.axis-label {
+  direction: inherit;
+}
+
 .axis-label b {
   font-size: 12px;
   white-space: normal;

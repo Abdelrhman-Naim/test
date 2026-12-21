@@ -1,47 +1,41 @@
 'use client';
 
 // 1. Imports
-import React, { useCallback, useEffect, useState } from 'react';
-import {
-  ArrowUpLeft,
-  ArrowUpRight,
-  Code2,
-  GitBranch,
-  Info,
-  LoaderCircle,
-  Network,
-  Plus,
-  ScanLine,
-  Shield,
-  ShieldCheck,
-} from 'lucide-react';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { Info, LoaderCircle, Plus, ScanLine, ShieldCheck } from 'lucide-react';
 import ApiTestPanel from '@/components/api-test-panel';
 import AuthScreen from '@/components/auth/AuthScreen';
 import AppShell, { BrandLogo } from '@/components/layout/AppShell';
-import Modal from '@/components/modal';
+import AddProjectModal from '@/components/projects/AddProjectModal';
 import ProjectsView from '@/components/projects/ProjectsView';
 import VerifyDomainModal from '@/components/projects/VerifyDomainModal';
+import ReportsHistoryView from '@/components/reports/ReportsHistoryView';
 import RepositoryPanel from '@/components/repository-panel';
 import NewScanModal, { type NewScanPayload } from '@/components/scans/NewScanModal';
 import ScanProgressView from '@/components/scans/ScanProgressView';
 import FindingDetailModal from '@/components/security/FindingDetailModal';
 import SecurityDashboard from '@/components/security/SecurityDashboard';
+import ServicesView from '@/components/services/ServicesView';
+import SettingsView from '@/components/settings/SettingsView';
+import { DirectionArrow, formatDate } from '@/components/shared/ui-helpers';
 import type { ApiConfigInfo } from '@/lib/api-tests';
 import {
   api,
   ApiError,
   exportScanMarkdown,
   generateScanPrompt,
+  getScan,
   getScanStatus,
   restoreFinding,
   suppressFinding,
+  type ScanStatusSummary,
 } from '@/lib/client-api';
 import { previousComparable } from '@/lib/comparison';
 import { triggerFileDownload } from '@/lib/exporters';
 import { I18nProvider, useI18n, type AppTab } from '@/lib/i18n';
 import { markdownReport } from '@/lib/prompts';
 import { selectedScan as chooseScan } from '@/lib/scan-selection';
-import type { Finding, Project, RepositoryLink, Scan } from '@/lib/types';
+import type { Finding, Project, RepositoryLink, Scan, ScanEvent } from '@/lib/types';
 
 // 2. Config / Constants
 const POLL_INTERVAL_MS = 3000;
@@ -71,319 +65,58 @@ export type State = {
 };
 
 // 4. Helpers / Hooks
-function formatDate(ts: number, lang: 'en' | 'ar'): string {
-  return new Intl.DateTimeFormat(lang, {
-    month: 'short',
-    day: 'numeric',
-    hour: '2-digit',
-    minute: '2-digit',
-  }).format(ts);
-}
-
-function mergeScanStatus(
+function patchActiveScanMeta(
   scans: Scan[],
   scanId: string,
-  patch: Awaited<ReturnType<typeof getScanStatus>>,
+  patch: ScanStatusSummary,
 ): Scan[] {
-  return scans.map((s) => {
-    if (s.id !== scanId) return s;
-    const baseResult = s.result ?? {
-      findings: [],
-      services: [],
-      coverage: [],
-      pages: [],
-      errors: [],
-      scope: '',
-      engine: 'aegis-serverless@0.12.0',
-    };
-    return {
-      ...s,
-      status: patch.status,
-      stage: patch.stage,
-      updated_at: patch.updated_at,
-      error: patch.error,
-      result: { ...baseResult, events: patch.events },
-    };
-  });
+  return scans.map((s) =>
+    s.id === scanId
+      ? {
+          ...s,
+          status: patch.status,
+          stage: patch.stage,
+          updated_at: patch.updated_at,
+          error: patch.error,
+        }
+      : s,
+  );
+}
+
+function replaceScanRecord(scans: Scan[], updated: Scan): Scan[] {
+  return scans.map((s) => (s.id === updated.id ? updated : s));
 }
 
 // 5. Sub-components
-function ReportsHistoryView({
-  scans,
-  projectName,
-  onOpenScan,
-}: {
-  scans: Scan[];
-  projectName: (id: string) => string;
-  onOpenScan: (scanId: string) => void;
-}) {
-  const { t, lang, dir } = useI18n();
-  const UpArrow = dir === 'rtl' ? ArrowUpLeft : ArrowUpRight;
-
-  return (
-    <section className="history-card">
-      <header>
-        <div>
-          <h2>{t.reports.title}</h2>
-          <p>{t.reports.subtitle}</p>
-        </div>
-        <span>
-          {scans.length} {t.reports.countSuffix}
-        </span>
-      </header>
-      {scans.length > 0 ? (
-        <div className="table-scroll">
-          <table>
-            <thead>
-              <tr>
-                <th>{t.reports.colProjectDate}</th>
-                <th>{t.reports.colStatus}</th>
-                <th>{t.reports.colPages}</th>
-                <th>{t.reports.colFindings}</th>
-                <th>{t.reports.colAction}</th>
-              </tr>
-            </thead>
-            <tbody>
-              {scans.map((s) => (
-                <tr key={s.id}>
-                  <td>
-                    <b>{projectName(s.project_id)}</b>
-                    <small>
-                      {formatDate(s.created_at, lang)}
-                      {s.is_demo ? ` · ${t.reports.demoTag}` : ''}
-                    </small>
-                  </td>
-                  <td>{t.scanStatus[s.status]}</td>
-                  <td>{s.result?.repository?.analyzed ?? s.result?.pages.length ?? '—'}</td>
-                  <td>{s.result?.findings.length ?? '—'}</td>
-                  <td>
-                    <button type="button" className="text-button" onClick={() => onOpenScan(s.id)}>
-                      {t.reports.openResults} <UpArrow size={15} />
-                    </button>
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      ) : (
-        <div className="activity-empty">{t.reports.empty}</div>
-      )}
-    </section>
-  );
-}
-
-function ServicesView({
-  scan,
-  projectName,
-  onPickReport,
-  onDemo,
-}: {
-  scan?: Scan;
-  projectName: string;
-  onPickReport: () => void;
-  onDemo: () => void;
-}) {
-  const { t, lang, dir } = useI18n();
-  const UpArrow = dir === 'rtl' ? ArrowUpLeft : ArrowUpRight;
-  const services = scan?.result?.services ?? [];
-
-  function statusLabel(status: 'observed_reference' | 'observed_request' | 'blocked_request'): string {
-    if (status === 'observed_request') return t.services.statusObservedRequest;
-    if (status === 'blocked_request') return t.services.statusBlockedRequest;
-    return t.services.statusObservedRef;
-  }
-
-  return (
-    <>
-      <section className="selected-scan">
-        <div>
-          <span className="section-kicker">{t.services.kicker}</span>
-          <h2>{scan ? projectName : t.services.noScan}</h2>
-          <p>{scan ? formatDate(scan.created_at, lang) : t.services.noScanHint}</p>
-        </div>
-        <button type="button" className="secondary" onClick={onPickReport}>
-          {t.services.pickOtherBtn} <UpArrow size={16} />
-        </button>
-      </section>
-
-      <div className="alert info">
-        <Info size={18} />
-        <span>{t.services.infoBanner}</span>
-      </div>
-
-      {services.length > 0 ? (
-        <div className="services-grid">
-          {services.map((svc) => (
-            <article key={svc.origin} className="service-card">
-              <span className="service-icon">
-                <Network size={25} />
-              </span>
-              <div>
-                <h3>{svc.type}</h3>
-                <p dir="ltr">{svc.origin}</p>
-              </div>
-              <span className="status pending">{statusLabel(svc.status)}</span>
-              <div className="service-details">
-                <small>{t.services.sourceLabel}</small>
-                <code>{svc.source}</code>
-                <small>{t.services.pathsLabel}</small>
-                {svc.paths.map((p) => (
-                  <code key={p}>{p}</code>
-                ))}
-                <p>
-                  <Shield size={14} /> {t.services.authNote}
-                </p>
-              </div>
-            </article>
-          ))}
-        </div>
-      ) : (
-        <section className="empty-state">
-          <Network size={38} />
-          <h2>{t.services.emptyTitle}</h2>
-          <p>{t.services.emptyDesc}</p>
-          <button type="button" className="secondary" onClick={onDemo}>
-            {t.services.tryDemoBtn}
-          </button>
-        </section>
-      )}
-    </>
-  );
-}
-
-function SettingsView({ ai }: { ai: State['ai'] }) {
-  const { t } = useI18n();
-  const roadmapItems = [
-    t.settings.roadmap.patchPr,
-    t.settings.roadmap.rlsMatrix,
-    t.settings.roadmap.runtimeHeader,
-  ];
-
-  return (
-    <div className="settings-grid">
-      <section className="card settings-card">
-        <span className="setting-icon">
-          <Code2 size={23} />
-        </span>
-        <span className="tiny-badge">SERVER-SIDE ONLY</span>
-        <h2>{t.settings.aiCardTitle}</h2>
-        <p>{t.settings.aiCardDesc}</p>
-        <dl>
-          <div>
-            <dt>{t.settings.providerLabel}</dt>
-            <dd dir="ltr">{ai.provider}</dd>
-          </div>
-          <div>
-            <dt>{t.settings.modelLabel}</dt>
-            <dd dir="ltr">{ai.model}</dd>
-          </div>
-          <div>
-            <dt>{t.settings.capabilityLabel}</dt>
-            <dd>{t.settings.capabilityVal}</dd>
-          </div>
-          <div>
-            <dt>{t.settings.timeoutLabel}</dt>
-            <dd>{t.settings.timeoutVal}</dd>
-          </div>
-          <div>
-            <dt>{t.settings.inputTypeLabel}</dt>
-            <dd>{t.settings.inputTypeVal}</dd>
-          </div>
-        </dl>
-        <div className="notice-box">{t.settings.aiNotice}</div>
-      </section>
-
-      <section className="card settings-card">
-        <span className="setting-icon">
-          <GitBranch size={23} />
-        </span>
-        <h2>{t.settings.deepCardTitle}</h2>
-        <p>{t.settings.deepCardDesc}</p>
-        {roadmapItems.map((item) => (
-          <div key={item.title} className="roadmap-item">
-            <span>
-              <b>{item.title}</b>
-              <small>{item.sub}</small>
-            </span>
-            <span className="planned">{t.settings.plannedBadge}</span>
-          </div>
-        ))}
-      </section>
-
-      <section className="card settings-card full">
-        <h3>{t.settings.runtimeCardTitle}</h3>
-        <div className="run-grid">
-          {t.settings.runtimeItems.map((item) => (
-            <div key={item.title}>
-              <b>{item.title}</b>
-              <code dir="ltr">{item.code}</code>
-            </div>
-          ))}
-        </div>
-        <p className="muted">{t.settings.runtimeNote}</p>
-      </section>
-    </div>
-  );
-}
-
-function AddProjectModal({
+function OverviewEmptyPrompt({
   busy,
-  error,
-  onClose,
-  onCreate,
+  onAddProject,
+  onLoadDemo,
 }: {
   busy: string;
-  error: string;
-  onClose: () => void;
-  onCreate: (name: string, url: string) => Promise<void>;
+  onAddProject: () => void;
+  onLoadDemo: () => void;
 }) {
-  const { t } = useI18n();
-  const [name, setName] = useState('');
-  const [url, setUrl] = useState('');
-
-  async function handleSubmit(e: React.FormEvent) {
-    e.preventDefault();
-    await onCreate(name, url);
-  }
-
+  const { t, dir } = useI18n();
   return (
-    <Modal
-      error={error}
-      title={t.projects.newModalTitle}
-      subtitle={t.projects.newModalSubtitle}
-      onClose={onClose}
-    >
-      <form onSubmit={(e) => void handleSubmit(e)}>
-        <label>
-          {t.projects.projectNameLabel}
-          <input
-            autoFocus
-            required
-            minLength={2}
-            maxLength={80}
-            value={name}
-            onChange={(e) => setName(e.target.value)}
-            placeholder={t.projects.projectNamePlaceholder}
-          />
-        </label>
-        <label>
-          {t.projects.projectUrlLabel}
-          <input
-            dir="ltr"
-            type="url"
-            required
-            value={url}
-            onChange={(e) => setUrl(e.target.value)}
-            placeholder={t.projects.projectUrlPlaceholder}
-          />
-        </label>
-        <p className="form-hint">{t.projects.projectUrlHint}</p>
-        <button type="submit" className="primary wide" disabled={!!busy}>
-          <Plus size={17} /> {t.projects.createAndVerifyBtn}
+    <section className="empty-state">
+      <div className="empty-icon">
+        <ScanLine size={34} />
+      </div>
+      <h2>{t.dashboard.emptyStateTitle}</h2>
+      <p>{t.dashboard.emptyStateBody}</p>
+      <div>
+        <button type="button" className="primary" onClick={onAddProject}>
+          <Plus size={17} /> {t.dashboard.emptyStateAddBtn}
         </button>
-      </form>
-    </Modal>
+        <button type="button" className="secondary" disabled={!!busy} onClick={onLoadDemo}>
+          {t.dashboard.emptyStateDemoBtn} <DirectionArrow dir={dir} kind="up" size={16} />
+        </button>
+      </div>
+      <span className="empty-note">
+        <ShieldCheck size={14} /> {t.dashboard.emptyStateNote}
+      </span>
+    </section>
   );
 }
 
@@ -395,7 +128,6 @@ function WorkspaceContent({
   initial?: State | null;
 }) {
   const { t, lang, dir } = useI18n();
-  const UpArrow = dir === 'rtl' ? ArrowUpLeft : ArrowUpRight;
 
   const [state, setState] = useState<State | null>(initial);
   const [loading, setLoading] = useState(!preview);
@@ -406,6 +138,7 @@ function WorkspaceContent({
 
   const [scanId, setScanId] = useState('');
   const [selectedProject, setSelectedProject] = useState('all');
+  const [liveEvents, setLiveEvents] = useState<Record<string, ScanEvent[]>>({});
 
   const [newProjectOpen, setNewProjectOpen] = useState(false);
   const [verifyTarget, setVerifyTarget] = useState<Project | null>(null);
@@ -414,6 +147,9 @@ function WorkspaceContent({
     kind: 'url' | 'repository';
   } | null>(null);
   const [detailFinding, setDetailFinding] = useState<Finding | null>(null);
+
+  const refreshFailedRef = useRef(t.errors.refreshFailed);
+  refreshFailedRef.current = t.errors.refreshFailed;
 
   useEffect(() => {
     window.scrollTo({ top: 0 });
@@ -428,12 +164,12 @@ function WorkspaceContent({
       if (e instanceof ApiError && e.status === 401) {
         setState(null);
       } else {
-        setError(e instanceof Error ? e.message : t.errors.refreshFailed);
+        setError(e instanceof Error ? e.message : refreshFailedRef.current);
       }
     } finally {
       setLoading(false);
     }
-  }, [preview, t.errors.refreshFailed]);
+  }, [preview]);
 
   useEffect(() => {
     void refresh();
@@ -444,23 +180,51 @@ function WorkspaceContent({
 
   useEffect(() => {
     if (!activeScanId || preview) return;
-    const timer = setInterval(() => {
-      void getScanStatus(activeScanId)
-        .then((statusPatch) => {
+    let cancelled = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+
+    const pollOnce = async () => {
+      try {
+        const statusPatch = await getScanStatus(activeScanId);
+        if (cancelled) return;
+
+        setLiveEvents((prev) => ({ ...prev, [activeScanId]: statusPatch.events }));
+
+        if (ACTIVE_STATUSES.has(statusPatch.status)) {
           setState((prev) =>
             prev
-              ? { ...prev, scans: mergeScanStatus(prev.scans, activeScanId, statusPatch) }
+              ? { ...prev, scans: patchActiveScanMeta(prev.scans, activeScanId, statusPatch) }
               : prev,
           );
-          if (!ACTIVE_STATUSES.has(statusPatch.status)) {
-            void refresh();
+          if (!cancelled) {
+            timer = setTimeout(() => void pollOnce(), POLL_INTERVAL_MS);
           }
-        })
-        .catch(() => {
-          // Keep polling quietly; explicit refresh handles recovery.
-        });
-    }, POLL_INTERVAL_MS);
-    return () => clearInterval(timer);
+          return;
+        }
+
+        // Terminal transition: fetch full Scan atomically before updating status
+        try {
+          const { scan: fullScan } = await getScan(activeScanId);
+          if (cancelled) return;
+          setState((prev) =>
+            prev ? { ...prev, scans: replaceScanRecord(prev.scans, fullScan) } : prev,
+          );
+        } catch {
+          await refresh();
+        }
+      } catch {
+        if (!cancelled) {
+          timer = setTimeout(() => void pollOnce(), POLL_INTERVAL_MS);
+        }
+      }
+    };
+
+    timer = setTimeout(() => void pollOnce(), POLL_INTERVAL_MS);
+
+    return () => {
+      cancelled = true;
+      if (timer !== undefined) clearTimeout(timer);
+    };
   }, [activeScanId, preview, refresh]);
 
   useEffect(() => {
@@ -488,6 +252,19 @@ function WorkspaceContent({
       await fn();
     } catch (e) {
       setError(e instanceof Error ? e.message : t.errors.actionFailed);
+    } finally {
+      setBusy('');
+    }
+  }
+
+  async function runModalAction(key: string, fn: () => Promise<void>) {
+    if (preview) {
+      throw new Error(t.errors.previewReadOnly);
+    }
+    if (busy) return;
+    setBusy(key);
+    try {
+      await fn();
     } finally {
       setBusy('');
     }
@@ -545,45 +322,72 @@ function WorkspaceContent({
   const projectName = (id: string) =>
     state.projects.find((p) => p.id === id)?.name ?? t.common.projectFallback;
 
+  const openNewProject = () => {
+    setError('');
+    setNewProjectOpen(true);
+  };
+
+  const openVerifyModal = (p: Project) => {
+    setError('');
+    setVerifyTarget(p);
+  };
+
   const openNewScan = (p?: Project, kind: 'url' | 'repository' = 'url') => {
+    setError('');
     setNewScanConfig({ projectId: p?.id ?? state.projects[0]?.id, kind });
   };
 
-  async function handleToggleSuppress(finding: Finding, reason = '') {
+  async function applySuppressToggle(scan: Scan, finding: Finding, reason = '') {
+    const isSuppressed = finding.status === 'suppressed';
+    if (isSuppressed) {
+      await restoreFinding(scan.id, finding.id);
+      setNotice(t.errors.restoredNotice);
+    } else {
+      await suppressFinding(scan.id, finding.id, reason);
+      setNotice(t.errors.suppressedNotice);
+    }
+    const nextStatus: Finding['status'] = isSuppressed ? 'open' : 'suppressed';
+    setDetailFinding((prev) =>
+      prev && prev.id === finding.id ? { ...prev, status: nextStatus } : prev,
+    );
+    await refresh();
+  }
+
+  async function handleToggleSuppressInline(finding: Finding) {
     if (!currentScan) return;
-    await runAction('suppress', async () => {
-      const isSuppressed = finding.status === 'suppressed';
-      if (isSuppressed) {
-        await restoreFinding(currentScan.id, finding.id);
-        setNotice(t.errors.restoredNotice);
-      } else {
-        await suppressFinding(currentScan.id, finding.id, reason);
-        setNotice(t.errors.suppressedNotice);
-      }
-      const nextStatus: Finding['status'] = isSuppressed ? 'open' : 'suppressed';
-      setDetailFinding((prev) =>
-        prev && prev.id === finding.id ? { ...prev, status: nextStatus } : prev,
-      );
-      await refresh();
-    });
+    await runAction('suppress', () => applySuppressToggle(currentScan, finding, ''));
+  }
+
+  async function handleToggleSuppressFromModal(finding: Finding, reason = '') {
+    if (!currentScan) return;
+    await runModalAction('suppress', () => applySuppressToggle(currentScan, finding, reason));
   }
 
   async function handleExportMarkdown(scan: Scan) {
     if (preview) {
-      triggerFileDownload(markdownReport(scan, lang), 'aegis-demo-report.md', 'text/markdown;charset=utf-8');
+      triggerFileDownload(
+        markdownReport(scan, lang),
+        'aegis-demo-report.md',
+        'text/markdown;charset=utf-8',
+      );
       return;
     }
     await runAction('export', async () => {
       const { markdown } = await exportScanMarkdown(scan.id, lang);
-      triggerFileDownload(markdown, `aegis-report-${scan.id.slice(0, 8)}.md`, 'text/markdown;charset=utf-8');
+      triggerFileDownload(
+        markdown,
+        `aegis-report-${scan.id.slice(0, 8)}.md`,
+        'text/markdown;charset=utf-8',
+      );
     });
   }
 
-  async function handleGenerateBundlePrompt(scan: Scan, findingIds: string[]): Promise<string> {
-    if (preview) {
-      return '';
-    }
-    let output = '';
+  async function handleGenerateBundlePrompt(
+    scan: Scan,
+    findingIds: string[],
+  ): Promise<string | null> {
+    if (preview) return null;
+    let output: string | null = null;
     await runAction('prompt', async () => {
       const res = await generateScanPrompt(scan.id, findingIds, lang);
       output = res.prompt;
@@ -607,8 +411,8 @@ function WorkspaceContent({
       notice={notice}
       onDismissError={() => setError('')}
       onDismissNotice={() => setNotice('')}
-      onAddProject={() => setNewProjectOpen(true)}
-      onNewScan={() => (state.projects.length ? openNewScan() : setNewProjectOpen(true))}
+      onAddProject={openNewProject}
+      onNewScan={() => (state.projects.length ? openNewScan() : openNewProject())}
       onLogout={() =>
         void runAction('logout', async () => {
           await api('auth/logout', 'POST', {});
@@ -625,11 +429,15 @@ function WorkspaceContent({
         <ProjectsView
           projects={state.projects}
           scans={state.scans}
-          onVerify={(p) => setVerifyTarget(p)}
+          onVerify={openVerifyModal}
           onNewScan={(p) => openNewScan(p, 'url')}
           onOpenRepos={() => setTab('repositories')}
-          onAddProject={() => setNewProjectOpen(true)}
+          onAddProject={openNewProject}
           onDeleteProject={(p) => {
+            if (preview) {
+              setError(t.errors.previewReadOnly);
+              return;
+            }
             if (confirm(t.common.confirmDeleteProject)) {
               void runAction('delete', async () => {
                 await api(`projects/${p.id}`, 'DELETE', {});
@@ -662,6 +470,7 @@ function WorkspaceContent({
           {monitorScan?.is_demo === 1 && <div className="demo-note">{t.progress.demoBanner}</div>}
           <ScanProgressView
             scan={monitorScan}
+            liveEvents={monitorScan ? liveEvents[monitorScan.id] : undefined}
             workerOnline={state.workerOnline}
             onResults={() => {
               if (monitorScan) setScanId(monitorScan.id);
@@ -740,7 +549,7 @@ function WorkspaceContent({
                 <p>{t.dashboard.startPanelBody}</p>
               </div>
               <button type="button" className="secondary" onClick={() => void loadDemo()} disabled={!!busy}>
-                {t.dashboard.startPanelBtn} <UpArrow size={17} />
+                {t.dashboard.startPanelBtn} <DirectionArrow dir={dir} kind="up" size={17} />
               </button>
             </section>
           )}
@@ -785,24 +594,11 @@ function WorkspaceContent({
           </div>
 
           {!currentScan ? (
-            <section className="empty-state">
-              <div className="empty-icon">
-                <ScanLine size={34} />
-              </div>
-              <h2>{t.dashboard.emptyStateTitle}</h2>
-              <p>{t.dashboard.emptyStateBody}</p>
-              <div>
-                <button type="button" className="primary" onClick={() => setNewProjectOpen(true)}>
-                  <Plus size={17} /> {t.dashboard.emptyStateAddBtn}
-                </button>
-                <button type="button" className="secondary" disabled={!!busy} onClick={() => void loadDemo()}>
-                  {t.dashboard.emptyStateDemoBtn} <UpArrow size={16} />
-                </button>
-              </div>
-              <span className="empty-note">
-                <ShieldCheck size={14} /> {t.dashboard.emptyStateNote}
-              </span>
-            </section>
+            <OverviewEmptyPrompt
+              busy={busy}
+              onAddProject={openNewProject}
+              onLoadDemo={() => void loadDemo()}
+            />
           ) : (
             <>
               {currentScan.is_demo === 1 && (
@@ -836,12 +632,12 @@ function WorkspaceContent({
                 preview={preview}
                 busy={busy}
                 onSelectFinding={(f) => setDetailFinding(f)}
-                onToggleSuppress={(f) => handleToggleSuppress(f)}
+                onToggleSuppress={handleToggleSuppressInline}
                 onRescan={() => {
                   const p = state.projects.find((item) => item.id === currentScan.project_id);
                   if (!p) return;
                   if (p.verified_until > Date.now()) openNewScan(p, currentScan.kind ?? 'url');
-                  else setVerifyTarget(p);
+                  else openVerifyModal(p);
                 }}
                 onExportMarkdown={handleExportMarkdown}
                 onGenerateBundlePrompt={handleGenerateBundlePrompt}
@@ -855,10 +651,9 @@ function WorkspaceContent({
       {newProjectOpen && (
         <AddProjectModal
           busy={busy}
-          error={error}
           onClose={() => setNewProjectOpen(false)}
           onCreate={async (name, url) => {
-            await runAction('project', async () => {
+            await runModalAction('project', async () => {
               const data = await api<{ project: Project }>('projects', 'POST', { name, url });
               await refresh();
               setNewProjectOpen(false);
@@ -873,11 +668,10 @@ function WorkspaceContent({
         <VerifyDomainModal
           project={verifyTarget}
           busy={busy}
-          error={error}
           onClose={() => setVerifyTarget(null)}
           onCopy={copyText}
           onVerify={async (method) => {
-            await runAction('verify', async () => {
+            await runModalAction('verify', async () => {
               await api(`projects/${verifyTarget.id}/verify`, 'POST', { method });
               setVerifyTarget(null);
               await refresh();
@@ -898,14 +692,13 @@ function WorkspaceContent({
           initialKind={newScanConfig.kind}
           preview={preview}
           busy={busy}
-          error={error}
           onClose={() => setNewScanConfig(null)}
           onGoToRepos={() => {
             setNewScanConfig(null);
             setTab('repositories');
           }}
           onSubmit={async (payload: NewScanPayload) => {
-            await runAction('scan', async () => {
+            await runModalAction('scan', async () => {
               const { projectId, ...body } = payload;
               const data = await api<{ scan: Scan }>(`projects/${projectId}/scan`, 'POST', body);
               await refresh();
@@ -925,7 +718,7 @@ function WorkspaceContent({
           preview={preview}
           busy={busy}
           onClose={() => setDetailFinding(null)}
-          onToggleSuppress={handleToggleSuppress}
+          onToggleSuppress={handleToggleSuppressFromModal}
           onCopy={copyText}
         />
       )}

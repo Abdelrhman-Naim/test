@@ -45,9 +45,12 @@ test('layout.tsx defaults to lang="en", dir="ltr", pre-hydration theme/lang scri
   assert.ok(!layoutSrc.includes('مساحة جودة مشروعك'));
 });
 
-test('workspace.css contains zero references to undefined var(--border)', () => {
+test('workspace.css contains zero references to undefined var(--border) and auth.css uses logical mobile inset', () => {
   const css = readFileSync(resolve(ROOT, 'src/app/workspace.css'), 'utf8');
   assert.equal(css.includes('var(--border)'), false);
+  const authCss = readFileSync(resolve(ROOT, 'src/app/auth.css'), 'utf8');
+  assert.equal(authCss.includes('left: 16px'), false);
+  assert.ok(authCss.includes('inset-inline-end: 16px'));
 });
 
 test('obsolete legacy UI widgets are deleted', () => {
@@ -235,7 +238,7 @@ test('SecurityDashboard exposes 5 security axes, suppression state, EPSS/crt.sh/
   assert.ok(!legacyMarkup.includes('axis-card'));
 });
 
-test('ScanProgressView shows actual warnings, never an invented percentage, and omits completed events as active', async () => {
+test('ScanProgressView shows actual warnings, offline worker notice, never an invented percentage, and omits completed events as active', async () => {
   const { default: ScanProgressView } = await import(
     '../src/components/scans/ScanProgressView.tsx'
   );
@@ -278,19 +281,109 @@ test('ScanProgressView shows actual warnings, never an invented percentage, and 
   const html = renderToStaticMarkup(
     createElement(ScanProgressView, {
       scan,
-      workerOnline: true,
+      workerOnline: false,
       onResults: () => {},
       onCancel: () => {},
     }),
   );
 
   assert.ok(html.includes('HTTP 404'));
+  assert.ok(html.includes('activity-warning'));
+  assert.ok(html.includes('offline'));
   assert.ok(!html.includes('%'));
   const nowSection = html.slice(
     html.indexOf('class="activity-now"'),
     html.indexOf('class="activity-counts"'),
   );
   assert.ok(!nowSection.includes('old-current-marker'));
+});
+
+test('ScanProgressView crawl summary exposes remaining URLs, page_limit stop reason, and crawl-limit disclaimer', async () => {
+  const { default: ScanProgressView } = await import(
+    '../src/components/scans/ScanProgressView.tsx'
+  );
+  const scan = {
+    id: 'crawl-bounded',
+    status: 'completed',
+    stage: 'Completed',
+    updated_at: Date.now(),
+    result: {
+      pages: [],
+      checks: [],
+      findings: [],
+      collection: { discovered: 40 },
+      crawl: {
+        mode: 'full',
+        maxPages: 7,
+        maxDurationMs: 60000,
+        remaining: 33,
+        failed: 0,
+        skipped: 1,
+        sitemaps: 2,
+        discoveryLimited: false,
+        stopReason: 'page_limit',
+        skippedSamples: [],
+        discoveryWarnings: [],
+      },
+    },
+  } as unknown as Scan;
+
+  const html = renderToStaticMarkup(
+    createElement(ScanProgressView, {
+      scan,
+      workerOnline: true,
+      onResults: () => {},
+      onCancel: () => {},
+    }),
+  );
+  assert.ok(html.includes('Reached max page limit'));
+  assert.ok(html.includes('33'));
+  assert.ok(html.includes('does not prove every server route was inspected'));
+});
+
+test('SecurityDashboard disables whole-scan Bundle Fix Prompt while scan status is running', async () => {
+  const { default: SecurityDashboard } = await import(
+    '../src/components/security/SecurityDashboard.tsx'
+  );
+  const runningScan: Scan = {
+    id: 'running-scan',
+    project_id: 'proj-1',
+    owner_id: 'owner-1',
+    status: 'running',
+    stage: 'Analyzing',
+    created_at: 1793970000000,
+    updated_at: 1793970000000,
+    lease_until: 0,
+    error: null,
+    is_demo: 0,
+    result: {
+      checks: [],
+      scoreVersion: SCORE_VERSION,
+      findings: [],
+      services: [],
+      pages: [],
+      coverage: [],
+      errors: [],
+      engine: 'test-engine',
+      scope: 'https://example.com',
+    },
+  };
+
+  const html = renderToStaticMarkup(
+    createElement(SecurityDashboard, {
+      scan: runningScan,
+      projectName: 'Example',
+      preview: false,
+      busy: '',
+      initialSubView: 'issues',
+      onSelectFinding: () => {},
+      onToggleSuppress: async () => {},
+      onRescan: () => {},
+      onExportMarkdown: async () => {},
+      onGenerateBundlePrompt: async () => '',
+    }),
+  );
+  assert.match(html, /<button[^>]*disabled=""[^>]*>.*?Bundle Fix Prompt/s);
 });
 
 test('FindingDetailModal renders CWE, OWASP 2021, attack vector, EPSS, suppress toggle, and AI Explain controls', async () => {

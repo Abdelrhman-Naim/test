@@ -2,16 +2,12 @@
 
 // 1. Imports
 import { FileSearch, GitBranch, Globe, Play, Plus, ShieldCheck, Trash2 } from 'lucide-react';
+import { formatDate } from '@/components/shared/ui-helpers';
 import { useI18n } from '@/lib/i18n';
 import type { Project, Scan } from '@/lib/types';
 
 // 2. Config / Constants
-const DATE_OPTIONS: Intl.DateTimeFormatOptions = {
-  month: 'short',
-  day: 'numeric',
-  hour: '2-digit',
-  minute: '2-digit',
-};
+const EMPTY_COUNT = 0;
 
 // 3. Types
 export type ProjectsViewProps = {
@@ -25,8 +21,8 @@ export type ProjectsViewProps = {
 };
 
 // 4. Helpers / Hooks
-function formatDate(timestamp: number, lang: 'en' | 'ar'): string {
-  return new Intl.DateTimeFormat(lang, DATE_OPTIONS).format(timestamp);
+function countProjectScans(scans: Scan[], projectId: string): number {
+  return scans.filter((s) => s.project_id === projectId).length || EMPTY_COUNT;
 }
 
 // 5. Sub-components
@@ -113,7 +109,7 @@ export default function ProjectsView({
         <ProjectCard
           key={p.id}
           project={p}
-          scansCount={scans.filter((s) => s.project_id === p.id).length}
+          scansCount={countProjectScans(scans, p.id)}
           lang={lang}
           onVerify={() => onVerify(p)}
           onNewScan={() => onNewScan(p)}

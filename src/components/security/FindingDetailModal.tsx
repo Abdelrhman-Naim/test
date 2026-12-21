@@ -22,12 +22,7 @@ import { getRuleSecurityMeta } from '@/lib/security-metadata';
 import type { Finding, SecurityDetail } from '@/lib/types';
 
 // 2. Config / Constants
-const PROVIDER_LABELS: Record<ExplainFindingResponse['provider'], string> = {
-  gemini: 'Gemini',
-  groq: 'Groq',
-  ollama: 'Ollama',
-  'template-fallback': 'Deterministic Fallback',
-};
+const DEFAULT_PROMPT_ROWS = 12;
 
 // 3. Types
 export type FindingDetailModalProps = {
@@ -41,6 +36,14 @@ export type FindingDetailModalProps = {
 };
 
 // 4. Helpers / Hooks
+function resolveProviderLabel(
+  provider: ExplainFindingResponse['provider'],
+  labels: { gemini: string; groq: string; ollama: string; fallback: string },
+): string {
+  if (provider === 'template-fallback') return labels.fallback;
+  return labels[provider];
+}
+
 function resolveSecurityMeta(finding: Finding, lang: Lang) {
   const meta = getRuleSecurityMeta(finding.rule);
   const cweId = finding.cweId ?? meta.cweId;
@@ -55,11 +58,15 @@ function resolveSecurityMeta(finding: Finding, lang: Lang) {
   return { cweId, owaspCategory, attackVector };
 }
 
-function formatEpssValue(score?: number, percentile?: number): string | null {
+function formatEpssValue(
+  score: number | undefined,
+  percentile: number | undefined,
+  suffix: string,
+): string | null {
   if (typeof score !== 'number') return null;
   const pct = `${(score * 100).toFixed(1)}%`;
   if (typeof percentile !== 'number') return pct;
-  return `${pct} (${(percentile * 100).toFixed(0)}th)`;
+  return `${pct} (${(percentile * 100).toFixed(0)}${suffix})`;
 }
 
 // 5. Sub-components
@@ -201,7 +208,11 @@ export default function FindingDetailModal({
   const [suppressReason, setSuppressReason] = useState('');
 
   const meta = resolveSecurityMeta(finding, lang);
-  const epssText = formatEpssValue(finding.epssScore, finding.epssPercentile);
+  const epssText = formatEpssValue(
+    finding.epssScore,
+    finding.epssPercentile,
+    t.findingModal.percentileSuffix,
+  );
   const suppressed = finding.status === 'suppressed';
   const categoryLabel = t.categories[finding.category]?.label ?? finding.category;
   const activeBusy = localBusy || busy;
@@ -358,7 +369,7 @@ export default function FindingDetailModal({
           <div className="ai-answer-header">
             <span className="tiny-badge">{t.findingModal.aiBadge}</span>
             <span className="provider-badge" dir="ltr">
-              {PROVIDER_LABELS[aiResult.provider] ?? aiResult.provider}
+              {resolveProviderLabel(aiResult.provider, t.findingModal.providers)}
             </span>
           </div>
           <pre>{aiResult.analysis}</pre>
@@ -373,7 +384,12 @@ export default function FindingDetailModal({
               <Copy size={15} /> {t.common.copy}
             </button>
           </div>
-          <textarea aria-label={t.findingModal.fixPromptTitle} readOnly value={prompt} rows={12} />
+          <textarea
+            aria-label={t.findingModal.fixPromptTitle}
+            readOnly
+            value={prompt}
+            rows={DEFAULT_PROMPT_ROWS}
+          />
           <small>{t.findingModal.promptTemplateNote}</small>
         </div>
       )}
