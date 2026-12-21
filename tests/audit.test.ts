@@ -10,7 +10,7 @@ test('finds missing title and image names with precise evidence, not invented co
   assert.ok(output.findings.every(f=>!f.file));
   assert.ok(output.checks.some(c=>c.rule==='performance.lcp'&&c.status==='unavailable'));
   assert.ok(output.checks.some(c=>c.rule==='seo.h1'&&c.status==='pass'));
-  assert.equal(output.coverage.find(c=>c.id==='geo')?.status,'partial');
+  assert.equal(output.coverage.find(c=>c.id==='web_transport')?.status,'partial');
 });
 test('discovers an external Supabase reference without claiming to have probed it',()=>{
   const output=analyze(page('<script>const api="https://abc.supabase.co/rest/v1/courses"; const key="sb_publishable_abcdefghijklmno";</script>'));

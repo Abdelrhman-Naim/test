@@ -18,10 +18,10 @@ test('a failed action appears inside the active dialog instead of behind its bac
  assert.ok(markup.includes('role="alert"'));assert.ok(markup.includes('فشل التحقق'));assert.ok(markup.indexOf('فشل التحقق')>markup.indexOf('role="dialog"'));
 });
 test('dashboard exposes calculated percentages, per-axis counts and coverage with a legacy rescan path',()=>{
- const checks:AuditCheck[]=[{id:'a',rule:'a',category:'seo',status:'pass',weight:2,title:'Title',evidence:'exists',url:'https://example.com',recommendation:'ok'},{id:'b',rule:'b',category:'seo',status:'fail',weight:1,title:'Description',evidence:'missing',url:'https://example.com',recommendation:'add'}];
+ const checks:AuditCheck[]=[{id:'a',rule:'a',category:'web_transport',status:'pass',weight:2,title:'Title',evidence:'exists',url:'https://example.com',recommendation:'ok'},{id:'b',rule:'b',category:'web_transport',status:'fail',weight:1,title:'Description',evidence:'missing',url:'https://example.com',recommendation:'add'}];
  const result:ScanResult={checks,scoreVersion:SCORE_VERSION,findings:[],services:[],pages:[],coverage:[],errors:[],engine:'test',scope:'https://example.com'};
  const markup=renderToStaticMarkup(createElement(ScoreDashboard,{result,onCategory:()=>{},onRescan:()=>{}}));
- assert.ok(markup.includes('67%'));assert.ok(markup.includes('SEO'));assert.ok(markup.includes('GEO / AEO'));assert.ok(markup.includes('نجاح الفحوص المنفذة'));assert.ok(markup.includes('تغطية القواعد'));
+ assert.ok(markup.includes('67%'));assert.ok(markup.includes('Web &amp; Transport Hardening'));assert.ok(markup.includes('Attack Surface &amp; Exposure'));assert.ok(markup.includes('نجاح الفحوص المنفذة'));assert.ok(markup.includes('تغطية القواعد'));
  const legacy=renderToStaticMarkup(createElement(ScoreDashboard,{result:{...result,checks:undefined,scoreVersion:undefined},onCategory:()=>{},onRescan:()=>{}}));
  assert.ok(legacy.includes('إعادة الفحص'));assert.ok(!legacy.includes('100%'));assert.ok(!legacy.includes('axis-card'));
  const ledger=renderToStaticMarkup(createElement(CheckLedger,{checks,category:'all'}));assert.ok(ledger.includes('Title'));assert.ok(ledger.includes('ناجح'));assert.ok(ledger.includes('فاشل'));

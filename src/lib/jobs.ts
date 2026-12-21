@@ -90,26 +90,19 @@ export async function runJob(store:Store,job:Scan,fetchPage:FetchPage=(url,origi
    if(page.status>=400){crawl.failed++;error(`HTTP ${page.status}: ${url}`);}
    event('fetch',page.status>=400?'warning':'done',`وصلت استجابة HTTP ${page.status} • ${page.bytes} بايت`,page.url);
    event('analyze','running','تحليل سياسات الأمان والكوكيز والأسرار والمحتوى وقواعد الصفحة',page.url);
-   try{addSecretResults(result,'bundle',scanBundle([{path:page.url,content:page.sourceBody??page.body}]));if(page.browser?.secretFindings)addSecretResults(result,'bundle',page.browser.secretFindings);}catch{addSecretResults(result,'bundle',[],'incomplete');}
+   try{addSecretResults(result,'bundle',scanBundle([{path:page.url,content:page.sourceBody??page.body}]));}catch{addSecretResults(result,'bundle',[],'incomplete');}
    const out=analyze(page);result.pages.push({url:redact(page.url),status:page.status,elapsedMs:page.elapsedMs,bytes:page.bytes});result.findings.push(...out.findings);result.checks!.push(...out.checks);
-   if(page.browser){
-    result.engine='aegis-browser-axe@0.12.0';result.collection!.scriptAttempts+=page.browser.scriptAttempts;result.collection!.scriptSuccesses+=page.browser.scriptSuccesses;
-    for(const warning of page.browser.warnings)error('المتصفح: '+warning);
-    result.pages[result.pages.length-1]={...result.pages[result.pages.length-1],browser:{lcp:page.browser.lcp,cls:page.browser.cls,domReady:page.browser.domReady,viewport:page.browser.viewport,observedMs:page.browser.observedMs}};
-    result.network=[...(result.network??[]),...page.browser.requests].slice(0,300);
-    for(const c of result.coverage){if(c.id==='technical')c.detail='HTTP وDOM المعروض وأخطاء JavaScript ضمن نافذة الفحص.';if(c.id==='seo')c.detail='HTML وDOM المعروض؛ لا يشمل Search Console أو إثبات الفهرسة.';if(c.id==='performance')c.detail='LCP وCLS مختبريان إن سجلا؛ INP الميداني غير متاح.';if(c.id==='accessibility')c.detail='axe على DOM المعروض وقواعد HTML؛ ليست شهادة امتثال.';if(c.id==='ux')c.detail='DOM وتمدد أفقي في viewport المحدد؛ ليست دراسة مستخدمين.';}
-   }
-   event('analyze','done',`اكتمل تحليل الأمان: ${out.checks.filter(c=>c.category==='security').length} قاعدة؛ إجمالي الصفحة: ${out.checks.length} نتيجة قاعدة و${out.findings.length} ملاحظة`,page.url);
+   event('analyze','done',`اكتمل تحليل الأمان: ${out.checks.length} نتيجة قاعدة و${out.findings.length} ملاحظة`,page.url);
    mergeDiscovery(out);
    if(page.status>=200&&page.status<300)for(const link of out.links)enqueue(link,page.url);
    publish(`فُحصت ${result.pages.length} صفحة • مكتشف ${discovered.size} • متبقٍ ${pending.size}`);
-   for(const src of page.browser?[]:out.scripts){
+   for(const src of out.scripts){
     if(Date.now()-started>=budgetMs||resources.size>=3||resources.has(src)||!running())continue;resources.add(src);result.collection!.scriptAttempts++;if(delay)await pause(Math.min(delay,Math.max(0,budgetMs-(Date.now()-started))));
     try{event('asset','running','فحص مصدر JavaScript للأسرار والمراجع العامة',src);const asset=await fetchBounded(src,false,Infinity,true);if(!running())return;
      if(asset.status<200||asset.status>=300||!/(?:javascript|ecmascript|text\/plain)/i.test(asset.headers['content-type']??''))throw new Error(`HTTP ${asset.status}: لم تجمع استجابة JavaScript نصية ناجحة`);
      try{addSecretResults(result,'bundle',scanBundle([{path:asset.url,content:asset.body}]));}catch{addSecretResults(result,'bundle',[],'incomplete');}
      const a=analyze(asset);result.collection!.scriptSuccesses++;result.checks!.push(...a.checks.filter(c=>c.rule==='security.secret'||c.rule.startsWith('security.api-')));result.findings.push(...a.findings.filter(f=>f.rule==='security.secret'||f.rule==='security.api-reference-https'));mergeDiscovery(a);event('asset','done',`جُمع مصدر JavaScript • HTTP ${asset.status}`,src);
-    }catch(e){event('asset','warning',e instanceof Error?e.message:'تعذر جلب المصدر',src);result.checks!.push({id:'security.secret|'+redact(src),rule:'security.secret',category:'security',status:'unavailable',weight:4,title:'فحص أنماط المفاتيح في مصدر JavaScript',url:redact(src),evidence:'لم يجمع المصدر بنجاح؛ لا يمكن اعتباره خاليًا من الأسرار.',recommendation:'راجع المصدر وسبب فشل جمعه.'});error(`تعذر جلب ${src}: ${e instanceof Error?e.message:'اتصال'}`);}
+    }catch(e){event('asset','warning',e instanceof Error?e.message:'تعذر جلب المصدر',src);result.checks!.push({id:'security.secret|'+redact(src),rule:'security.secret',category:'secrets',status:'unavailable',weight:4,title:'فحص أنماط المفاتيح في مصدر JavaScript',url:redact(src),evidence:'لم يجمع المصدر بنجاح؛ لا يمكن اعتباره خاليًا من الأسرار.',recommendation:'راجع المصدر وسبب فشل جمعه.'});error(`تعذر جلب ${src}: ${e instanceof Error?e.message:'اتصال'}`);}
    }
   }catch(e){if(!running())return;crawl.failed++;event('fetch','warning',e instanceof Error?e.message:'خطأ اتصال',url);error(`تعذر جمع ${url}: ${e instanceof Error?e.message:'خطأ اتصال'}`);}
   publish(`جُمعت ${result.pages.length} صفحة • متبقٍ ${pending.size}`);if(delay)await pause(Math.min(delay,Math.max(0,budgetMs-(Date.now()-started))));

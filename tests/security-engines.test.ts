@@ -42,8 +42,8 @@ test('malformed OSV pagination token values cannot become a completed clean quer
 test('service transport cannot POST to arbitrary targets or send unbounded bodies',async()=>{
  const {requestResource}=await import('../src/lib/network');await assert.rejects(requestResource('https://example.com/',{method:'POST',body:'{}'}));await assert.rejects(requestResource('https://api.osv.dev/v1/querybatch',{method:'POST',body:'x'.repeat(65537)}));
 });
-test('JSON syntax failures remain technical findings rather than invented security vulnerabilities',async()=>{
- const {analyzeSource}=await import('../src/lib/repository/analyzer');const r=analyzeSource('config.json','{broken','https://github.com/a/b');assert.equal(r.findings.find(f=>f.rule==='repo.json-valid')?.category,'technical');
+test('JSON syntax failures remain code/config findings rather than secret or dependency vulnerabilities',async()=>{
+ const {analyzeSource}=await import('../src/lib/repository/analyzer');const r=analyzeSource('config.json','{broken','https://github.com/a/b');assert.equal(r.findings.find(f=>f.rule==='repo.json-valid')?.category,'code_auth_db');
 });
 test('module TypeScript syntax and JSON-LD are not mistaken for invalid JSX or JavaScript',()=>{
  assert.equal(analyzeJavaScript('a.mts','const identity = <T>(value:T)=>value;').valid,true);

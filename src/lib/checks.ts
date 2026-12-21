@@ -4,13 +4,15 @@ import type {AuditCheck,Category,CheckStatus,HttpPage,Severity} from './types';
 
 export {secretCount} from './secret-patterns';
 import {securityChecks} from './security';
+type LegacyOrSecurityCategory = Category | 'seo' | 'geo' | 'accessibility' | 'ux' | 'technical' | 'performance';
+const mapCategory = (cat: LegacyOrSecurityCategory): Category => (['web_transport','attack_surface','secrets','code_auth_db','dependencies'].includes(cat) ? cat as Category : 'web_transport');
 export function evaluateChecks(page:HttpPage):AuditCheck[]{
  const $=load(page.body);const out:AuditCheck[]=[];
  const usable=page.status>=200&&page.status<300&&(page.headers['content-type']??'').includes('html');
- const put=(rule:string,category:Category,title:string,state:boolean|CheckStatus,evidence:string,recommendation:string,weight=1,severity:Severity='low',document=true)=>{
+ const put=(rule:string,category:LegacyOrSecurityCategory,title:string,state:boolean|CheckStatus,evidence:string,recommendation:string,weight=1,severity:Severity='low',document=true)=>{
   let status:CheckStatus=typeof state==='boolean'?(state?'pass':'fail'):state;
   if(document&&!usable){status='unavailable';evidence='لم تجمع صفحة HTML ناجحة؛ لا يمكن تقييم هذه القاعدة.';}
-  out.push({id:rule+'|'+redact(page.url),rule,category,title,status,weight,url:redact(page.url),evidence:redact(evidence).slice(0,600),recommendation,severity});
+  out.push({id:rule+'|'+redact(page.url),rule,category:mapCategory(category),title,status,weight,url:redact(page.url),evidence:redact(evidence).slice(0,600),recommendation,severity});
  };
  const title=$('title').text().trim(),description=$('meta[name="description"]').attr('content')?.trim()??'';
  const canonical=$('link[rel="canonical"]').attr('href')??'';
@@ -85,18 +87,5 @@ export function evaluateChecks(page:HttpPage):AuditCheck[]{
  put('performance.lcp','performance','LCP من المتصفح','unavailable','لم يشغل Lighthouse.','يتطلب محرك أداء فعليًا.',1,'low',false);
  put('performance.cls','performance','CLS من المتصفح','unavailable','لا قياس لتغير التخطيط.','يتطلب محرك أداء فعليًا.',1,'low',false);
  put('performance.inp','performance','INP ميداني','unavailable','لا بيانات مستخدمين حقيقية.','اربط بيانات ميدانية موثوقة.',1,'low',false);
- if(page.browser){
-  const b=page.browser;
-  const update=(rule:string,status:CheckStatus,evidence:string,title?:string)=>{const c=out.find(c=>c.rule===rule);if(c){c.status=status;c.evidence=redact(evidence).slice(0,600);if(title)c.title=title;}};
-  update('seo.rendered',usable?'pass':'unavailable','تحليل DOM بعد تشغيل JavaScript وانتظار الشبكة ضمن النافذة المحددة.','المحتوى المعروض بعد تشغيل JavaScript');
-  update('technical.console',b.consoleErrors.length?'fail':'pass',b.consoleErrors.length?b.consoleErrors.join(' | '):'لم يرصد pageerror ضمن نافذة الفحص. قد يسبب حظر طلبات الكتابة أخطاء في هذه البيئة.','أخطاء JavaScript في بيئة الفحص');
-  update('ux.visual',b.overflow?'fail':'pass',`فحص التمدد الأفقي عند viewport=${b.viewport}؛ ليس تحليلًا بصريًا كاملًا.`,'لا تمدد أفقي عند عرض الفحص');
-  const lcp=usable&&typeof b.lcp==='number'&&Number.isFinite(b.lcp)&&b.lcp>0;
-  update('performance.lcp',lcp?(b.lcp!<=2500?'pass':'fail'):'unavailable',lcp?`LCP مختبري: ${Math.round(b.lcp!)}ms؛ نافذة ${b.observedMs}ms؛ ${b.viewport}`:'لم يسجل عنصر LCP صالح؛ لا يتم افتراض الصفر.','LCP مختبري ضمن 2500ms');
-  const cls=usable&&typeof b.cls==='number'&&Number.isFinite(b.cls)&&b.cls>=0;
-  update('performance.cls',cls?(b.cls!<=0.1?'pass':'fail'):'unavailable',cls?`CLS مختبري: ${b.cls!.toFixed(3)}؛ نافذة ${b.observedMs}ms؛ ${b.viewport}`:'لم يتوفر مراقب تغير التخطيط.','CLS مختبري ضمن 0.1');
-  const contrast=b.checks.find(c=>c.rule==='axe.color-contrast');if(contrast)update('a11y.contrast',contrast.status,contrast.evidence,'تباين الألوان عبر axe');
-  out.push(...b.checks);
- }
  return [...new Map(out.map(c=>[c.rule==='security.api-discovery'||c.rule==='security.api-reference-https'?c.id:c.rule+'|'+c.url,c])).values()];
 }
