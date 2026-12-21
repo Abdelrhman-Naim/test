@@ -1,6 +1,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {evaluateChecks,secretCount} from '../src/lib/checks';
+import {securityChecks} from '../src/lib/security';
 import {analyze} from '../src/lib/audit';
 import {redact} from '../src/lib/redaction';
 const page=(headers:Record<string,string>={},body='<html><body></body></html>')=>({url:'https://example.com/',status:200,headers:{'content-type':'text/html',...headers},body,elapsedMs:100,bytes:body.length});
@@ -61,4 +62,20 @@ test('security detail survives report and prompt export without secret values',a
 });
 test('element-only CSP cannot claim protection for handlers and eval',()=>{
  assert.equal(check('security.csp',{'content-security-policy':"script-src-elem 'nonce-YWJj'"}).status,'fail');
+});
+test('securityChecks includes permissions-policy and classifies rules under web_transport and secrets',()=>{
+ const missing=securityChecks(page());
+ const ppMissing=missing.find(c=>c.rule==='security.permissions-policy');
+ assert.ok(ppMissing);
+ assert.equal(ppMissing.status,'fail');
+ assert.equal(ppMissing.category,'web_transport');
+ assert.equal(check('security.permissions-policy',{'permissions-policy':'camera=(), microphone=(), geolocation=()'}).status,'pass');
+ assert.equal(check('security.permissions-policy',{'permissions-policy':'camera=*'}).status,'fail');
+ for(const c of missing){
+  if(c.rule==='security.secret'){
+   assert.equal(c.category,'secrets');
+  }else{
+   assert.equal(c.category,'web_transport');
+  }
+ }
 });

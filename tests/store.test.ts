@@ -37,8 +37,8 @@ test('expired AI leases can be reclaimed but active leases cannot',()=>{
 test('worker persists evidence from an authorized fixture and never calls discovered external API',async()=>{
   const s=new Store(':memory:');const u=s.createUser('a@example.com','hash');const p=s.createProject(u.id,'Academy','https://example.com/');s.verifyProject(u.id,p.id);s.queueScan(u.id,p.id,{mode:'quick'});const job=s.claimJob()!;
   const calls:string[]=[];await runJob(s,job,async url=>{calls.push(url);return {url,status:200,headers:{'content-type':'text/html'},body:'<html><script>const api="https://outside.supabase.co/rest/v1/courses"</script></html>',elapsedMs:1,bytes:100};},0,{apiHttpTransport:async url=>({url,status:204,headers:{},body:'',bytes:0,elapsedMs:1})});
-  const done=s.ownedScan(u.id,job.id)!;assert.equal(done.status,'completed');assert.ok(done.result?.findings.some(f=>f.rule==='seo.title'));assert.equal(done.result?.services[0].origin,'https://outside.supabase.co');assert.deepEqual(calls,['https://example.com/']);
-  assert.ok(done.result?.checks?.some(c=>c.rule==='technical.http'&&c.status==='pass'));
+  const done=s.ownedScan(u.id,job.id)!;assert.equal(done.status,'completed');assert.ok(done.result?.findings.some(f=>f.rule==='security.csp'));assert.equal(done.result?.services[0].origin,'https://outside.supabase.co');assert.deepEqual(calls,['https://example.com/']);
+  assert.ok(done.result?.checks?.some(c=>c.rule==='security.https'&&c.status==='pass'));
   assert.equal(done.result?.scoreVersion,SCORE_VERSION);s.close();
 });
 for(const failure of ['404','throw'] as const)test(`missing JavaScript (${failure}) stays unavailable and cannot earn a secret-check pass`,async()=>{

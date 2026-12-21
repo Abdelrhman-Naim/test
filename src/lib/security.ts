@@ -4,6 +4,8 @@ import {secretCount} from './secret-patterns';
 import type {AuditCheck,CheckStatus,HttpPage,SecurityDetail,Severity} from './types';
 const verification:Record<string,string>={
  'security.csp':'راجع CSP في Network وConsole؛ اختبر script-src وscript-src-attr وموارد التطبيق دون تعطيل الحماية.',
+ 'security.referrer':'سياسة Referrer مقيدة صالحة',
+ 'security.permissions-policy':'تحقق من ترويسة Permissions-Policy في Network وتأكد من تعطيل أو تقييد الميزات الحساسة مثل camera وmicrophone وgeolocation.',
  'security.cookies':'افحص Set-Cookie في Network وخصائص كوكي الجلسة في Application؛ تأكد من تسجيل الدخول والخروج بعد تفعيل الأعلام.',
  'security.hsts':'تحقق أن استجابة HTTPS ترسل max-age موجبًا وأن كل النطاقات المراد تضمينها تدعم HTTPS.',
  'security.frame':'اختبر تضمين الصفحة من أصل غير مخول؛ راجع frame-ancestors الفعالة قبل الاعتماد على X-Frame-Options.',
@@ -43,6 +45,10 @@ export function securityChecks(page:HttpPage):AuditCheck[]{
  add('security.frame','سياسة تقييد تضمين الصفحة',frame,'فحص قيم X-Frame-Options وframe-ancestors؛ لا اختبار نقر فعلي.','حدد frame-ancestors بجهات موثوقة أو none؛ استخدم X-Frame-Options عند الحاجة.','قد يمكن تضمين الصفحة في إطار غير موثوق؛ قابلية clickjacking تحتاج تحقق السياق.','headers','low',false,'configuration','Content-Security-Policy/frame-ancestors');
  const ref=(h['referrer-policy']??'').split(',').map(x=>x.trim()).filter(x=>['no-referrer','no-referrer-when-downgrade','origin','origin-when-cross-origin','same-origin','strict-origin','strict-origin-when-cross-origin','unsafe-url'].includes(x)).at(-1);
  add('security.referrer','سياسة Referrer مقيدة صالحة',Boolean(ref&&ref!=='unsafe-url'&&ref!=='no-referrer-when-downgrade'),ref?'السياسة الفعالة: '+ref:'لا سياسة صالحة في الرأس؛ قد يطبق المتصفح سياسة افتراضية.','حدد strict-origin-when-cross-origin أو سياسة أشد تناسب التطبيق.','قد تنتقل معلومات المسار أو الاستعلام إلى جهات خارجية بحسب السياسة والمتصفح.','headers','low',false,'configuration','Referrer-Policy');
+ const ppRaw=(h['permissions-policy']??'').trim();
+ const ppDirectives=ppRaw.split(',').map(d=>d.trim()).filter(Boolean);
+ const ppValid=ppDirectives.length>0&&ppDirectives.every(d=>/^[a-z0-9-]+\s*=\s*\([^)]*\)$/i.test(d)&&!/\(\s*\*\s*\)/.test(d));
+ add('security.permissions-policy','تقييد صلاحيات المتصفح (Permissions-Policy)',ppValid,ppValid?'السياسة المرصودة: '+ppRaw:ppRaw?'قيمة Permissions-Policy غير مقيدة أو غير صالحة.':'لا رأس Permissions-Policy مرصود.','أرسل Permissions-Policy لتعطيل أو تقييد الميزات الحساسة مثل camera وmicrophone وgeolocation.','غياب Permissions-Policy يترك صلاحيات المتصفح الحساسة متاحة للإطارات المضمنة أو الإضافات.','headers','low',false,'configuration','Permissions-Policy');
  const cookies=(h['set-cookie']??'').split(/\n|,(?=\s*[^\s;,=]+\s*=)/).filter(Boolean);const issues:string[]=[];
  for(const cookie of cookies){const [first,...parts]=cookie.split(';'),name=first.split('=')[0].trim(),attrs=new Map(parts.map(p=>{const i=p.indexOf('=');return [p.slice(0,i<0?undefined:i).trim().toLowerCase(),i<0?'':p.slice(i+1).trim()] as const;}));
   if(attrs.has('max-age')&&Number(attrs.get('max-age'))<=0)continue;
