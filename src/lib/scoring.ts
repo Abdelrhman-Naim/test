@@ -72,10 +72,14 @@ export function summarizeChecks(checks: AuditCheck[]): ScoreSummary {
   };
 }
 
-function matchesSuppressedFinding(check: AuditCheck, suppressed: Finding[]): boolean {
-  return suppressed.some(
-    (f) => f.id === check.id || (f.rule === check.rule && f.url === check.url),
+function matchesSuppressedFinding(check: AuditCheck, findings: Finding[]): boolean {
+  if (findings.some((f) => f.id === check.id && f.status === 'suppressed')) {
+    return true;
+  }
+  const sameScope = findings.filter(
+    (f) => f.rule === check.rule && f.url === check.url,
   );
+  return sameScope.length > 0 && sameScope.every((f) => f.status === 'suppressed');
 }
 
 export function scoreReport(
@@ -93,10 +97,10 @@ export function scoreReport(
 
   let effectiveChecks = result.checks;
   if (options.excludeSuppressed && Array.isArray(result.findings)) {
-    const suppressed = result.findings.filter((f) => f.status === 'suppressed');
-    if (suppressed.length > 0) {
+    const hasSuppressed = result.findings.some((f) => f.status === 'suppressed');
+    if (hasSuppressed) {
       effectiveChecks = result.checks.map((c) =>
-        c.status === 'fail' && matchesSuppressedFinding(c, suppressed)
+        c.status === 'fail' && matchesSuppressedFinding(c, result.findings)
           ? { ...c, status: 'not_applicable' as const }
           : c,
       );

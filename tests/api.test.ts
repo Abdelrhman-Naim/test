@@ -4,7 +4,8 @@ import { NextRequest } from 'next/server';
 
 process.env.TURSO_DATABASE_URL = ':memory:';
 
-import { setAfterSchedulerForTest } from '../src/app/api/_shared.ts';
+import { activeAiStatus, errorResponse, HttpError, setAfterSchedulerForTest } from '../src/app/api/_shared.ts';
+import { z } from 'zod';
 import { GET as getHealth } from '../src/app/api/health/route.ts';
 import { POST as register } from '../src/app/api/auth/register/route.ts';
 import { POST as login } from '../src/app/api/auth/login/route.ts';
@@ -189,6 +190,20 @@ test('modular route integration: auth, CSRF, rate-limit, after(), status, suppre
           `projects/${projectId}/scan`,
           'POST',
           { authorized: true, mode: 'invalid' },
+          { id: projectId }
+        )
+      ).status,
+      400
+    );
+
+    // Invalid maxPages above serverless cap (50) is rejected with 400
+    assert.equal(
+      (
+        await invoke(
+          startScan,
+          `projects/${projectId}/scan`,
+          'POST',
+          { authorized: true, maxPages: 51 },
           { id: projectId }
         )
       ).status,
@@ -730,4 +745,58 @@ test('modular route integration: auth, CSRF, rate-limit, after(), status, suppre
     setAfterSchedulerForTest(null);
     await (await getStore()).close();
   }
+});
+
+test('activeAiStatus returns Ollama only when OLLAMA_BASE_URL is set, otherwise template-fallback', () => {
+  const keys = ['GEMINI_API_KEY', 'GROQ_API_KEY', 'OLLAMA_BASE_URL', 'OLLAMA_MODEL'] as const;
+  const saved = Object.fromEntries(keys.map((k) => [k, process.env[k]]));
+  try {
+    for (const k of keys) delete process.env[k];
+    assert.deepEqual(activeAiStatus(), {
+      provider: 'template-fallback',
+      model: 'deterministic',
+      vision: false,
+      patch: false,
+    });
+
+    process.env.OLLAMA_BASE_URL = 'https://ollama.example.test';
+    assert.deepEqual(activeAiStatus(), {
+      provider: 'Ollama',
+      model: 'qwen2.5:1.5b',
+      vision: false,
+      patch: false,
+    });
+
+    process.env.OLLAMA_MODEL = 'llama3.2';
+    assert.deepEqual(activeAiStatus(), {
+      provider: 'Ollama',
+      model: 'llama3.2',
+      vision: false,
+      patch: false,
+    });
+  } finally {
+    for (const k of keys) {
+      if (saved[k] === undefined) delete process.env[k];
+      else process.env[k] = saved[k];
+    }
+  }
+});
+
+test('errorResponse keeps HttpError/ZodError statuses and returns 500 with generic message for unexpected errors', async () => {
+  const httpRes = errorResponse(new HttpError(403, 'forbidden'));
+  assert.equal(httpRes.status, 403);
+  assert.deepEqual(await httpRes.json(), { error: 'forbidden' });
+
+  const zodErr = z.object({ n: z.number() }).safeParse({ n: 'bad' });
+  assert.equal(zodErr.success, false);
+  const zodRes = errorResponse(zodErr.error);
+  assert.equal(zodRes.status, 400);
+
+  const driverRes = errorResponse(
+    new Error('SQLITE_ERROR: no such table: scans postgresql://user:secretpass@db.internal/app')
+  );
+  assert.equal(driverRes.status, 500);
+  const body = (await driverRes.json()) as { error: string };
+  assert.ok(!body.error.includes('SQLITE_ERROR'));
+  assert.ok(!body.error.includes('secretpass'));
 });

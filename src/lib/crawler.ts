@@ -1,10 +1,14 @@
 import {load} from 'cheerio';
 import {validateTarget,decodeBody} from './network';
 import type {CrawlOptions} from './types';
+export const DEFAULT_CRAWL_MAX_PAGES=25;
+export const CRAWL_MAX_PAGES_CAP=50;
+export const DEFAULT_CRAWL_DURATION_MS=90_000;
+export const CRAWL_DURATION_CAP_MS=90_000;
 export function resolveCrawlOptions(input:{mode?:'full'|'quick';maxPages?:number}={}):CrawlOptions{
  const mode=input.mode??'full',full=mode==='full';
  const bounded=(n:number,fallback:number,min:number,max:number)=>Math.max(min,Math.min(max,Number.isFinite(n)&&n>0?Math.floor(n):fallback));
- return {mode,maxPages:bounded(input.maxPages??Number(full?process.env.CRAWL_MAX_PAGES:process.env.MAX_SCAN_PAGES),full?5000:5,1,full?10000:100),maxDurationMs:bounded(Number(full?process.env.CRAWL_MAX_DURATION_MS:process.env.MAX_SCAN_DURATION_MS),full?3600000:60000,10000,full?14400000:180000)};
+ return {mode,maxPages:bounded(input.maxPages??Number(full?process.env.CRAWL_MAX_PAGES:process.env.MAX_SCAN_PAGES),full?DEFAULT_CRAWL_MAX_PAGES:5,1,CRAWL_MAX_PAGES_CAP),maxDurationMs:bounded(Number(full?process.env.CRAWL_MAX_DURATION_MS:process.env.MAX_SCAN_DURATION_MS),full?DEFAULT_CRAWL_DURATION_MS:60000,10000,CRAWL_DURATION_CAP_MS)};
 }
 export function normalizeCrawlUrl(input:string,base:string,origin:string,kind:'page'|'resource'='page'):string|null{
  try{

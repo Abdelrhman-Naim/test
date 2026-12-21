@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { HttpError } from './errors';
 import { validateTarget, safeFetchPage, redact } from './network';
 import { secretCount } from './secret-patterns';
 import type { Store } from './db';
@@ -34,12 +35,12 @@ export function parseApiConfig(raw: unknown): ApiConfigInput {
   const c = apiConfigSchema.parse(raw);
   const origin = validateTarget(c.origin);
   if (origin.protocol !== 'https:' || origin.href !== origin.origin + '/') {
-    throw new Error('استخدم أصل HTTPS فقط بلا مسار أو query');
+    throw new HttpError(400, 'استخدم أصل HTTPS فقط بلا مسار أو query');
   }
   c.origin = origin.origin;
   for (const path of [c.pathA, c.pathB, c.proofPath]) {
     if (!path.startsWith('/') || path.startsWith('//') || /[\\\r\n#]/.test(path) || /%(?:2f|5c|2e)/i.test(path)) {
-      throw new Error('مسار اختبار غير صالح');
+      throw new HttpError(400, 'مسار اختبار غير صالح');
     }
     let decoded = path;
     for (let i = 0; i < 5; i++) {
@@ -48,24 +49,24 @@ export function parseApiConfig(raw: unknown): ApiConfigInput {
         if (next === decoded) break;
         decoded = next;
       } catch {
-        throw new Error('ترميز المسار غير صالح');
+        throw new HttpError(400, 'ترميز المسار غير صالح');
       }
     }
     if ([c.tokenA, c.tokenB, c.publicKey, c.markerA, c.markerB].filter(Boolean).some((value) => decoded.includes(value))) {
-      throw new Error('احذف الاعتمادات وعلامات الاختبار من المسارات؛ تحفظ في حقولها فقط');
+      throw new HttpError(400, 'احذف الاعتمادات وعلامات الاختبار من المسارات؛ تحفظ في حقولها فقط');
     }
     const u = validateTarget(c.origin + path);
-    if (u.origin !== c.origin) throw new Error('مسار خارج أصل API');
+    if (u.origin !== c.origin) throw new HttpError(400, 'مسار خارج أصل API');
     if (/(?:^|\/)(?:rpc|auth|logout|delete|remove|reset|revoke|destroy|signout|sign-out|admin)(?:\/|$)/i.test(u.pathname)) {
-      throw new Error('استخدم مسار قراءة مورد تجريبي فقط؛ نقاط الإجراءات غير مسموحة');
+      throw new HttpError(400, 'استخدم مسار قراءة مورد تجريبي فقط؛ نقاط الإجراءات غير مسموحة');
     }
   }
   if (c.pathA === c.pathB || c.markerA === c.markerB || c.tokenA === c.tokenB) {
-    throw new Error('استخدم حسابين وموردين وعلامتين مختلفين');
+    throw new HttpError(400, 'استخدم حسابين وموردين وعلامتين مختلفين');
   }
   for (const token of [c.tokenA, c.tokenB, c.publicKey]) {
     if (/[\r\n\s]/.test(token) || secretCount(token) || /service_role|sb_secret_/i.test(token)) {
-      throw new Error('استخدم access tokens لحسابَي اختبار منخفضَي الصلاحية ومفتاح API عام فقط');
+      throw new HttpError(400, 'استخدم access tokens لحسابَي اختبار منخفضَي الصلاحية ومفتاح API عام فقط');
     }
   }
   if (c.publicKey && !/^sb_publishable_[a-zA-Z0-9_-]+$/.test(c.publicKey)) {
@@ -75,7 +76,7 @@ export function parseApiConfig(raw: unknown): ApiConfigInput {
       anon = c.publicKey.split('.').length === 3 && claims.role === 'anon' && !claims.sub;
     } catch {}
     if (!anon) {
-      throw new Error('المفتاح العام يجب أن يكون Supabase publishable أو JWT بدور anon؛ لا تستخدم توكن مستخدم للزائر');
+      throw new HttpError(400, 'المفتاح العام يجب أن يكون Supabase publishable أو JWT بدور anon؛ لا تستخدم توكن مستخدم للزائر');
     }
   }
   const subject = (token: string) => {
@@ -87,10 +88,10 @@ export function parseApiConfig(raw: unknown): ApiConfigInput {
     }
   };
   if (subject(c.tokenA) && subject(c.tokenA) === subject(c.tokenB)) {
-    throw new Error('التوكنان يمثلان نفس المستخدم؛ استخدم هويتين مختلفتين');
+    throw new HttpError(400, 'التوكنان يمثلان نفس المستخدم؛ استخدم هويتين مختلفتين');
   }
   if (c.kind !== 'api' && !c.publicKey) {
-    throw new Error('Supabase يحتاج مفتاح publishable/anon عامًا');
+    throw new HttpError(400, 'Supabase يحتاج مفتاح publishable/anon عامًا');
   }
   return c;
 }
@@ -104,14 +105,14 @@ export async function verifyApiConfig(
 ) {
   const config = await store.apiConfig(owner, projectId);
   const project = await store.ownedProject(owner, projectId);
-  if (!config || !project) throw new Error('احفظ إعداد API أولًا');
+  if (!config || !project) throw new HttpError(400, 'احفظ إعداد API أولًا');
   const page = await transport(config.origin + config.proofPath, {
     origin: config.origin,
     maxResponseBytes: 4096,
     signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(10000)]) : AbortSignal.timeout(10000),
   });
   if (page.url !== config.origin + config.proofPath || page.status !== 200 || page.body.trim() !== project.token) {
-    throw new Error('لم يطابق ملف إثبات ملكية API؛ لا إعادة توجيه مسموحة');
+    throw new HttpError(400, 'لم يطابق ملف إثبات ملكية API؛ لا إعادة توجيه مسموحة');
   }
   await store.verifyApiConfig(owner, projectId, config.id);
   return await store.apiConfig(owner, projectId);
@@ -262,6 +263,9 @@ export async function runApiTests(
             void allowed()
               .then((ok) => {
                 if (!ok) controller.abort();
+              })
+              .catch(() => {
+                controller.abort();
               })
               .finally(() => {
                 checking = false;

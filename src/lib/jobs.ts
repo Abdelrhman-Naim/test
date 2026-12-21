@@ -8,7 +8,14 @@ import { analyze, coverage } from './audit';
 import { withDeadline } from './deadline';
 import { SCORE_VERSION } from './scoring';
 import { collect as collectSafeHttp, redact, safeFetchPage, validateTarget } from './network';
-import { normalizeCrawlUrl, parseRobots, parseSitemap } from './crawler';
+import {
+  CRAWL_DURATION_CAP_MS,
+  CRAWL_MAX_PAGES_CAP,
+  DEFAULT_CRAWL_MAX_PAGES,
+  normalizeCrawlUrl,
+  parseRobots,
+  parseSitemap,
+} from './crawler';
 import { probeSensitivePaths } from './exposure';
 import { discoverSubdomainsCrtSh, type TextTransport } from './intel/crtsh';
 import { checkHostsUrlhaus, type JsonTransport } from './intel/urlhaus';
@@ -38,9 +45,9 @@ export type JobOptions = {
 const defaultFetchPage: FetchPage = (url, origin, signal, _progress, allowed) =>
   collectSafeHttp(url, origin, 0, { signal, allowUrl: allowed });
 
-const DEFAULT_SERVERLESS_MAX_PAGES = 25;
-const SERVERLESS_MAX_PAGES_CAP = 50;
-const DEFAULT_SERVERLESS_BUDGET_MS = 90_000;
+const DEFAULT_SERVERLESS_MAX_PAGES = DEFAULT_CRAWL_MAX_PAGES;
+const SERVERLESS_MAX_PAGES_CAP = CRAWL_MAX_PAGES_CAP;
+const DEFAULT_SERVERLESS_BUDGET_MS = CRAWL_DURATION_CAP_MS;
 
 export async function runJob(
   store: Store,
@@ -233,6 +240,9 @@ export async function runJob(
           if (!ok || project.verified_until < Date.now()) {
             controller.abort(new Error('أُلغي الفحص أو انتهى تفويضه'));
           }
+        })
+        .catch((error) => {
+          controller.abort(error instanceof Error ? error : new Error(String(error)));
         })
         .finally(() => {
           checking = false;
@@ -600,6 +610,9 @@ export async function runJob(
             controller.abort(new Error('أُلغي الفحص أو انتهى تفويضه'));
           }
         })
+        .catch((error) => {
+          controller.abort(error instanceof Error ? error : new Error(String(error)));
+        })
         .finally(() => {
           checking = false;
         });
@@ -620,7 +633,7 @@ export async function runJob(
       ? (url, opts) => fetchPage(url, opts?.origin, opts?.signal)
       : safeFetchPage);
 
-  event('analyze', 'running', 'فحص المسارات الحساسة (./env و/.git/HEAD) ضمن الأصل الموثق.');
+  event('analyze', 'running', 'فحص المسارات الحساسة (/.env و/.git/HEAD) ضمن الأصل الموثق.');
   const exposure = await withBudgetSignal((signal) =>
     probeSensitivePaths(origin, { transport: exposureTransport, signal })
   );

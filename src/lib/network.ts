@@ -1,5 +1,6 @@
 import {redact} from './redaction';
 export {redact} from './redaction';
+import {HttpError} from './errors';
 import {lookup} from 'node:dns/promises';
 import {isIP} from 'node:net';
 import http from 'node:http';
@@ -8,7 +9,7 @@ import ipaddr from 'ipaddr.js';
 import {gunzipSync,inflateSync,brotliDecompressSync} from 'node:zlib';
 import type {HttpPage} from './types';
 
-export class SsrfBlockedError extends Error{constructor(message='SSRF destination blocked'){super(message);this.name='SsrfBlockedError';}}
+export class SsrfBlockedError extends HttpError{constructor(message='SSRF destination blocked'){super(400,message);this.name='SsrfBlockedError';}}
 export function assertPublicAddress(address:string){
   let parsed;try{parsed=ipaddr.parse(address.replace(/^\[|\]$/g,''));}catch{throw new SsrfBlockedError('عنوان شبكة غير صالح');}
   if(parsed.kind()==='ipv6'&&(parsed as ipaddr.IPv6).isIPv4MappedAddress()) parsed=(parsed as ipaddr.IPv6).toIPv4Address();
@@ -21,7 +22,7 @@ export function validateTarget(input:string){
   if(h==='localhost'||!h.includes('.')&&!h.includes(':')||/\.(local|localhost|internal|test|invalid)$/.test(h)) throw new SsrfBlockedError('النطاق المحلي غير مسموح');
   if(isIP(h)) assertPublicAddress(h);
   u.hash='';let decoded=u.href;try{decoded=decodeURIComponent(decoded);}catch{}
-  if(redact(decoded)!==decoded)throw new Error('الرابط يحتوي سرًا محتملًا؛ احذفه من الرابط قبل حفظ المشروع');
+  if(redact(decoded)!==decoded)throw new HttpError(400,'الرابط يحتوي سرًا محتملًا؛ احذفه من الرابط قبل حفظ المشروع');
   return u;
 }
 export function assertResolved(addresses:{address:string;family:number}[]){if(!addresses.length)throw new SsrfBlockedError('تعذر حل النطاق');for(const a of addresses){if(isIP(a.address)!==a.family)throw new SsrfBlockedError('إجابة DNS غير صالحة');assertPublicAddress(a.address);}}

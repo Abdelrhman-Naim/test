@@ -58,15 +58,28 @@ test('sitemap parser distinguishes indexes, pages and escaped query strings', ()
   assert.equal(parseSitemap('<html>not a map</html>').kind, 'invalid');
 });
 
-test('full mode ignores old five-page quick limits while quick mode remains available', () => {
+test('full mode ignores old five-page quick limits and enforces serverless caps', () => {
   const old = process.env.MAX_SCAN_PAGES;
+  const oldCrawl = process.env.CRAWL_MAX_PAGES;
+  const oldDuration = process.env.CRAWL_MAX_DURATION_MS;
   process.env.MAX_SCAN_PAGES = '5';
+  delete process.env.CRAWL_MAX_PAGES;
+  delete process.env.CRAWL_MAX_DURATION_MS;
   try {
-    assert.ok(resolveCrawlOptions({ mode: 'full' }).maxPages > 25);
+    const full = resolveCrawlOptions({ mode: 'full' });
+    assert.equal(full.maxPages, 25);
+    assert.equal(full.maxDurationMs, 90_000);
+    assert.equal(resolveCrawlOptions({ mode: 'full', maxPages: 999 }).maxPages, 50);
     assert.equal(resolveCrawlOptions({ mode: 'quick' }).maxPages, 5);
+    process.env.CRAWL_MAX_DURATION_MS = '999999';
+    assert.equal(resolveCrawlOptions({ mode: 'full' }).maxDurationMs, 90_000);
   } finally {
     if (old === undefined) delete process.env.MAX_SCAN_PAGES;
     else process.env.MAX_SCAN_PAGES = old;
+    if (oldCrawl === undefined) delete process.env.CRAWL_MAX_PAGES;
+    else process.env.CRAWL_MAX_PAGES = oldCrawl;
+    if (oldDuration === undefined) delete process.env.CRAWL_MAX_DURATION_MS;
+    else process.env.CRAWL_MAX_DURATION_MS = oldDuration;
   }
 });
 
@@ -76,7 +89,7 @@ test('full crawl visits >5 pages and recursively discovers sitemap-only and pagi
     const u = await s.createUser('crawl@example.com', 'hash');
     const p = await s.createProject(u.id, 'Crawl', origin + '/');
     await s.verifyProject(u.id, p.id);
-    const queued = await s.queueScan(u.id, p.id, { mode: 'full' });
+    const queued = await s.queueScan(u.id, p.id, { mode: 'full', maxPages: 50 });
     const job = (await s.startScan(queued.id))!;
     const calls: string[] = [];
     const fetch = async (url: string) => {
@@ -151,7 +164,7 @@ test('cancel during discovery aborts active work and never launches further site
     const u = await s.createUser('cancel-crawl@example.com', 'hash');
     const p = await s.createProject(u.id, 'Crawl', origin + '/');
     await s.verifyProject(u.id, p.id);
-    const queued = await s.queueScan(u.id, p.id, { mode: 'full' });
+    const queued = await s.queueScan(u.id, p.id, { mode: 'full', maxPages: 50 });
     const job = (await s.startScan(queued.id))!;
     let calls = 0;
     let aborted = false;
@@ -228,7 +241,7 @@ test('a bounded serverless site resolves HTML base links and relative child maps
     const u = await s.createUser('large@example.com', 'hash');
     const p = await s.createProject(u.id, 'Large', origin + '/');
     await s.verifyProject(u.id, p.id);
-    const queued = await s.queueScan(u.id, p.id, { mode: 'full' });
+    const queued = await s.queueScan(u.id, p.id, { mode: 'full', maxPages: 50 });
     const job = (await s.startScan(queued.id))!;
     const calls: string[] = [];
     const fetch = async (url: string) => {
@@ -293,7 +306,7 @@ test('missing explicitly declared sitemaps mark discovery incomplete unlike opti
     const u = await s.createUser('missing-map@example.com', 'hash');
     const p = await s.createProject(u.id, 'Crawl', origin + '/');
     await s.verifyProject(u.id, p.id);
-    const queued = await s.queueScan(u.id, p.id, { mode: 'full' });
+    const queued = await s.queueScan(u.id, p.id, { mode: 'full', maxPages: 50 });
     const job = (await s.startScan(queued.id))!;
     const fetch = async (url: string) =>
       url.endsWith('/robots.txt')
@@ -322,7 +335,7 @@ test('relative child sitemap resolves against its final URL after a same-origin 
     const u = await s.createUser('redirect-map@example.com', 'hash');
     const p = await s.createProject(u.id, 'Crawl', origin + '/');
     await s.verifyProject(u.id, p.id);
-    const queued = await s.queueScan(u.id, p.id, { mode: 'full' });
+    const queued = await s.queueScan(u.id, p.id, { mode: 'full', maxPages: 50 });
     const job = (await s.startScan(queued.id))!;
     const calls: string[] = [];
     const fetch = async (url: string) => {

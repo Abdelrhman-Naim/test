@@ -337,3 +337,110 @@ test('progress and finishScan redact summary_json fields and align redactText + 
     await s.close();
   }
 });
+
+test('stale running leases and stale queued scans recover to failed with redacted summary and allow new scans', async () => {
+  const s = await Store.create(':memory:');
+  try {
+    const u = await s.createUser('lease@example.com', 'hash');
+    const p = await s.createProject(u.id, 'LeaseApp', 'https://example.com/');
+    await s.verifyProject(u.id, p.id);
+
+    // 1. Expired-lease running scan with secret in partial summary
+    const scan1 = await s.queueScan(u.id, p.id, { mode: 'quick' });
+    await s.startScan(scan1.id);
+    const rawSecret = 'sk_live_9876543210abcdef9876';
+    await s.progress(
+      scan1.id,
+      'Fetching',
+      sampleResult({
+        errors: [`partial err ${rawSecret}`],
+      })
+    );
+    await s.db.execute({
+      sql: 'UPDATE scans SET lease_until = ? WHERE id = ?',
+      args: [Date.now() - 1000, scan1.id],
+    });
+
+    // queueScan must recover expired-lease running scan and succeed for new scan
+    const scan2 = await s.queueScan(u.id, p.id, { mode: 'quick' });
+    assert.equal(scan2.status, 'queued');
+
+    const recovered1 = await s.ownedScan(u.id, scan1.id);
+    assert.equal(recovered1?.status, 'failed');
+    assert.equal(recovered1?.lease_until, 0);
+    assert.ok(recovered1?.error && recovered1.error.length > 0);
+    assert.ok(!JSON.stringify(recovered1).includes(rawSecret));
+    assert.ok((recovered1?.result?.errors.length ?? 0) >= 2);
+
+    // 2. Stale queued scan (> 300_000ms without start)
+    await s.db.execute({
+      sql: 'UPDATE scans SET updated_at = ? WHERE id = ?',
+      args: [Date.now() - 301_000, scan2.id],
+    });
+
+    // activeProjectScans via linkRepository should recover stale queued scan and allow linking
+    const link = await s.linkRepository(
+      u.id,
+      p.id,
+      { owner: 'acme', name: 'app', branch: 'main', private: false },
+      ''
+    );
+    assert.equal(link.owner, 'acme');
+    const recovered2 = await s.ownedScan(u.id, scan2.id);
+    assert.equal(recovered2?.status, 'failed');
+    assert.ok(recovered2?.error && recovered2.error.length > 0);
+
+    // Subsequent queueScan also succeeds
+    const scan3 = await s.queueScan(u.id, p.id, { mode: 'quick' });
+    assert.equal(scan3.status, 'queued');
+  } finally {
+    await s.close();
+  }
+});
+
+test('allow enforces atomic concurrency limit and resets after window rollover', async () => {
+  const s = await Store.create(':memory:');
+  try {
+    const outcomes = await Promise.all(
+      Array.from({ length: 12 }, () => s.allow('concurrent-limit-key', 5, 10_000))
+    );
+    assert.equal(outcomes.filter(Boolean).length, 5);
+    assert.equal(outcomes.filter((v) => !v).length, 7);
+
+    // Rollover when window expires
+    await s.db.execute({
+      sql: 'UPDATE limits SET reset = ? WHERE key = ?',
+      args: [Date.now() - 1000, 'concurrent-limit-key'],
+    });
+    assert.equal(await s.allow('concurrent-limit-key', 5, 10_000), true);
+  } finally {
+    await s.close();
+  }
+});
+
+test('getStore fails closed in production/Vercel when TURSO_DATABASE_URL and DATA_DIR are unset', async () => {
+  const { getStore } = await import('../src/lib/db.ts');
+  const prevVercel = process.env.VERCEL;
+  const prevNodeEnv = process.env.NODE_ENV;
+  const prevTurso = process.env.TURSO_DATABASE_URL;
+  const prevDataDir = process.env.DATA_DIR;
+  try {
+    delete process.env.TURSO_DATABASE_URL;
+    delete process.env.DATA_DIR;
+    process.env.VERCEL = '1';
+    await assert.rejects(() => getStore(), /TURSO_DATABASE_URL|DATA_DIR/);
+
+    delete process.env.VERCEL;
+    (process.env as Record<string, string | undefined>).NODE_ENV = 'production';
+    await assert.rejects(() => getStore(), /TURSO_DATABASE_URL|DATA_DIR/);
+  } finally {
+    if (prevVercel === undefined) delete process.env.VERCEL;
+    else process.env.VERCEL = prevVercel;
+    if (prevNodeEnv === undefined) delete (process.env as Record<string, string | undefined>).NODE_ENV;
+    else (process.env as Record<string, string | undefined>).NODE_ENV = prevNodeEnv;
+    if (prevTurso === undefined) delete process.env.TURSO_DATABASE_URL;
+    else process.env.TURSO_DATABASE_URL = prevTurso;
+    if (prevDataDir === undefined) delete process.env.DATA_DIR;
+    else process.env.DATA_DIR = prevDataDir;
+  }
+});

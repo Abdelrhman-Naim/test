@@ -9,7 +9,7 @@ import type { ApiConfigInfo } from '@/lib/api-tests';
 import type { Project, RepositoryLink } from '@/lib/types';
 
 // 2. Config / Constants
-const MAX_PAGES_LIMIT = 10000;
+const MAX_PAGES_LIMIT = 50;
 
 // 3. Types
 export type NewScanPayload = {

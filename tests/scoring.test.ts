@@ -216,3 +216,76 @@ test('pages collected without any check records are an invalid legacy pipeline, 
   assert.equal(summary.legacy, true);
   assert.equal(summary.overall.score, null);
 });
+
+test('suppressing one finding on a shared (rule, url) never hides a sibling open finding from score/status', () => {
+  const checks: AuditCheck[] = [
+    {
+      id: 'repo.secret|https://example.com/app.js',
+      rule: 'repo.secret',
+      category: 'secrets',
+      status: 'fail',
+      weight: 4,
+      title: 'Exposed secret',
+      url: 'https://example.com/app.js',
+      evidence: 'secret present',
+      recommendation: 'Rotate secret',
+    },
+    c('security.https', 'pass', 4, 'web_transport'),
+  ];
+  const findings: Finding[] = [
+    {
+      id: 'finding-secret-1',
+      rule: 'repo.secret',
+      category: 'secrets',
+      severity: 'high',
+      confidence: 'high',
+      title: 'Secret A',
+      description: 'First secret',
+      url: 'https://example.com/app.js',
+      evidence: 'sk_live_aaaa...1111',
+      recommendation: 'Remove secret',
+      checks: [],
+      status: 'suppressed',
+      fingerprint: 'b'.repeat(64),
+    },
+    {
+      id: 'finding-secret-2',
+      rule: 'repo.secret',
+      category: 'secrets',
+      severity: 'high',
+      confidence: 'high',
+      title: 'Secret B',
+      description: 'Second open secret on same file/url',
+      url: 'https://example.com/app.js',
+      evidence: 'sk_live_bbbb...2222',
+      recommendation: 'Remove secret',
+      checks: [],
+      status: 'open',
+      fingerprint: 'c'.repeat(64),
+    },
+  ];
+  const result: ScanResult = {
+    scoreVersion: SCORE_VERSION,
+    checks,
+    findings,
+    coverage: [],
+    pages: [],
+    services: [],
+    errors: [],
+    scope: 'https://example.com/',
+    engine: 'aegis-serverless',
+  };
+
+  const summary = scoreReport(result, { excludeSuppressed: true });
+  assert.equal(summary.overall.failed, 1);
+  assert.equal(summary.overall.notApplicable, 0);
+  assert.equal(summary.overall.score, 50);
+  assert.equal(summary.categories.find((cat) => cat.id === 'secrets')?.score, 0);
+
+  // When BOTH sibling findings are suppressed, check becomes not_applicable
+  findings[1].status = 'suppressed';
+  const allSuppressed = scoreReport(result, { excludeSuppressed: true });
+  assert.equal(allSuppressed.overall.failed, 0);
+  assert.equal(allSuppressed.overall.notApplicable, 1);
+  assert.equal(allSuppressed.overall.score, 100);
+});

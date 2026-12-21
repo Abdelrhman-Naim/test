@@ -81,6 +81,9 @@ export async function runRuntimeSecurity(
       .then((ok) => {
         if (!ok) controller.abort(new Error('انتهى حجز العامل أو تغير نطاقه'));
       })
+      .catch(() => {
+        controller.abort(new Error('check failed'));
+      })
       .finally(() => {
         checking = false;
       });

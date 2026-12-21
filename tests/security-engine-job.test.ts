@@ -405,3 +405,149 @@ test('demoReport and demoRepositoryReport emit 5 security axes, CWE/OWASP metada
   assert.ok(repoDemo.findings.every((f) => Boolean(f.cweId && f.owaspCategory)));
   assert.ok(!JSON.stringify(repoDemo).includes('sk_live_'));
 });
+
+test('pollers catch store.isRunning errors cleanly and abort without unhandled rejections', async () => {
+  const unhandled: unknown[] = [];
+  const onUnhandled = (reason: unknown) => unhandled.push(reason);
+  process.on('unhandledRejection', onUnhandled);
+
+  const s1 = await Store.create(':memory:');
+  const { s: s2, job: repoJob } = await setup();
+  try {
+    // 1. runJob fetchBounded poller .catch
+    const u1 = await s1.createUser('poll1@example.com', 'hash');
+    const p1 = await s1.createProject(u1.id, 'Poll1', 'https://poll1.example.com/');
+    await s1.verifyProject(u1.id, p1.id);
+    const q1 = await s1.queueScan(u1.id, p1.id, { mode: 'quick' });
+    const job1 = (await s1.startScan(q1.id))!;
+
+    let urlFetchStarted = false;
+    let urlThrew = false;
+    let urlAborted = false;
+    const origIsRunning1 = s1.isRunning.bind(s1);
+    s1.isRunning = async (id: string) => {
+      if (urlFetchStarted && !urlThrew) {
+        urlThrew = true;
+        throw new Error('simulated transient store failure');
+      }
+      if (urlThrew) return false;
+      return origIsRunning1(id);
+    };
+
+    await runJob(
+      s1,
+      job1,
+      async (_url, _origin, signal) => {
+        urlFetchStarted = true;
+        return new Promise((_resolve, reject) => {
+          signal?.addEventListener('abort', () => {
+            urlAborted = true;
+            reject(signal.reason ?? new Error('aborted'));
+          });
+        });
+      },
+      0,
+      {
+        budgetMs: 4000,
+        fetchDiscovery: async (url) => ({
+          url,
+          status: 404,
+          headers: { 'content-type': 'text/plain' },
+          body: 'missing',
+          bytes: 7,
+          elapsedMs: 1,
+        }),
+        crtshTransport: async () => '[]',
+      }
+    );
+    assert.equal(urlThrew, true);
+    assert.equal(urlAborted, true);
+
+    // 2. runRepositoryJob read() poller .catch
+    let repoSnapshotStarted = false;
+    let repoThrew = false;
+    let repoAborted = false;
+    const origIsRunning2 = s2.isRunning.bind(s2);
+    s2.isRunning = async (id: string) => {
+      if (repoSnapshotStarted && !repoThrew) {
+        repoThrew = true;
+        throw new Error('simulated transient repo store failure');
+      }
+      if (repoThrew) return false;
+      return origIsRunning2(id);
+    };
+
+    await runRepositoryJob(s2, repoJob, {
+      budgetMs: 4000,
+      pollMs: 25,
+      reader: {
+        snapshot: async (_branch, signal) => {
+          repoSnapshotStarted = true;
+          return new Promise((_resolve, reject) => {
+            signal?.addEventListener('abort', () => {
+              repoAborted = true;
+              reject(new Error('aborted'));
+            });
+          });
+        },
+        blob: async () => '',
+      },
+    });
+    assert.equal(repoThrew, true);
+    assert.equal(repoAborted, true);
+
+    // 3. runRuntimeSecurity poller .catch
+    const { runRuntimeSecurity } = await import('../src/lib/repository/runtime-security');
+    const s3 = await Store.create(':memory:');
+    try {
+      const u3 = await s3.createUser('rt@example.com', 'hash');
+      const p3 = await s3.createProject(u3.id, 'RT', 'https://rt.example.com/');
+      await s3.verifyProject(u3.id, p3.id);
+      await s3.linkRepository(
+        u3.id,
+        p3.id,
+        { owner: 'acme', name: 'rt', branch: 'main', private: false },
+        ''
+      );
+      const q3 = await s3.queueScan(u3.id, p3.id, { kind: 'repository', runtimeSecurity: true });
+      const job3 = (await s3.startScan(q3.id))!;
+      let rtLoadStarted = false;
+      let rtThrew = false;
+      let rtAborted = false;
+      const origRt = s3.isRunning.bind(s3);
+      s3.isRunning = async (id: string) => {
+        if (rtLoadStarted && !rtThrew) {
+          rtThrew = true;
+          throw new Error('runtime store error');
+        }
+        if (rtThrew) return false;
+        return origRt(id);
+      };
+      await assert.rejects(
+        () =>
+          runRuntimeSecurity(s3, job3, undefined, async (_url, _origin, signal) => {
+            rtLoadStarted = true;
+            return new Promise((_resolve, reject) => {
+              signal?.addEventListener('abort', () => {
+                rtAborted = true;
+                reject(signal.reason ?? new Error('aborted'));
+              });
+            });
+          }),
+        /check failed|aborted/
+      );
+      assert.equal(rtThrew, true);
+      assert.equal(rtAborted, true);
+    } finally {
+      await s3.close();
+    }
+
+    // Allow microtasks to settle so any unhandledRejection would surface
+    await new Promise((r) => setTimeout(r, 30));
+    assert.deepEqual(unhandled, []);
+  } finally {
+    process.off('unhandledRejection', onUnhandled);
+    await s1.close();
+    await s2.close();
+  }
+});

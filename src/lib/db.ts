@@ -8,8 +8,10 @@ import { redactText } from '../../packages/findings/redact';
 import type { Finding as NormalizedFinding } from '../../packages/findings/schema';
 import { parseApiConfig, type ApiConfigInfo, type ApiConfigInput } from './api-tests';
 import { resolveCrawlOptions } from './crawler';
+import { HttpError } from './errors';
 import { legacyLocation } from './findings-adapter';
 import { validateTarget } from './network';
+import { redact } from './redaction';
 import { parseRepository, validBranch } from './repository/github';
 import { decryptToken, encryptToken, resolveEncryptionKey } from './repository/vault';
 import { getRuleSecurityMeta } from './security-metadata';
@@ -115,7 +117,7 @@ function safeJsonParse<T>(raw: string | undefined): T | undefined {
 }
 
 function redactValue<T>(value: T): T {
-  if (typeof value === 'string') return redactText(value) as T;
+  if (typeof value === 'string') return redact(redactText(value)) as T;
   if (Array.isArray(value)) return value.map(redactValue) as T;
   if (value && typeof value === 'object') {
     return Object.fromEntries(
@@ -455,7 +457,7 @@ export class Store {
       Number.isFinite(configuredMax) && configuredMax >= 1 ? Math.floor(configuredMax) : 10;
     const target = validateTarget(url);
     if (target.search) {
-      throw new Error('استخدم رابطًا بلا query parameters');
+      throw new HttpError(400, 'استخدم رابطًا بلا query parameters');
     }
 
     const project: Project = {
@@ -475,7 +477,7 @@ export class Store {
         args: [owner],
       });
       if (rowNum(countRes.rows[0], 'n') >= maxProjects) {
-        throw new Error(`الحد الأقصى ${maxProjects} مشاريع. احذف مشروعًا للمتابعة.`);
+        throw new HttpError(400, `الحد الأقصى ${maxProjects} مشاريع. احذف مشروعًا للمتابعة.`);
       }
       await tx.execute({
         sql: 'INSERT INTO projects (id, owner_id, name, url, token, verified_until, created_at) VALUES (?, ?, ?, ?, ?, 0, ?)',
@@ -529,12 +531,94 @@ export class Store {
     }
   }
 
-  private async activeProjectScans(owner: string, projectId: string): Promise<Scan[]> {
-    const res = await this.db.execute({
-      sql: "SELECT * FROM scans WHERE owner_id = ? AND project_id = ? AND status IN ('queued', 'running')",
-      args: [owner, projectId],
+  private async recoverStaleScans(
+    executor: Pick<Client, 'execute'> | Transaction,
+    owner: string,
+    now: number,
+    projectId?: string
+  ): Promise<void> {
+    const staleBefore = now - SCAN_LEASE_MS;
+    const scopeClause = projectId ? ' AND project_id = ?' : '';
+    const args = projectId
+      ? [owner, projectId, now, staleBefore]
+      : [owner, now, staleBefore];
+    const staleRes = await executor.execute({
+      sql: `SELECT id, status, summary_json FROM scans
+            WHERE owner_id = ?${scopeClause}
+              AND ((status = 'running' AND lease_until < ?)
+                OR (status = 'queued' AND updated_at < ?))`,
+      args,
     });
-    return this.hydrateScans(res.rows);
+    for (const row of staleRes.rows) {
+      const scanId = rowStr(row, 'id');
+      const status = rowStr(row, 'status');
+      const rawErr =
+        status === 'running'
+          ? 'انتهت مهلة تنفيذ الفحص أو توقف العامل بشكل مفاجئ (انتهت صلاحية الحجز).'
+          : 'انتهت مهلة انتظار بدء الفحص في الطابور قبل استلامه.';
+      const safeErr = redact(redactText(rawErr));
+      const existingSummary = safeJsonParse<Omit<ScanResult, 'findings' | 'events'>>(
+        rowOptStr(row, 'summary_json')
+      );
+      let nextSummaryJson: string | null = null;
+      if (existingSummary) {
+        const checks = (existingSummary.checks ?? []).map((check) => {
+          if (check.execution?.state === 'planned') {
+            return {
+              ...check,
+              execution: {
+                ...check.execution,
+                state: 'cancelled' as const,
+                observed: check.execution.attempted
+                  ? 'توقف الفحص قبل اكتمال الاستجابة'
+                  : 'توقف الفحص قبل التنفيذ',
+              },
+              evidence: 'توقف الفحص قبل حسم هذه الحالة؛ لا نجاح محتسب.',
+              unavailableReason: 'collection_error' as const,
+            };
+          }
+          return check;
+        });
+        nextSummaryJson = JSON.stringify(
+          redactValue({
+            ...existingSummary,
+            checks,
+            errors: [...(existingSummary.errors ?? []), safeErr],
+          })
+        );
+      }
+      await executor.execute({
+        sql: `UPDATE scans
+              SET status = 'failed',
+                  stage = 'تعذر جمع الأدلة',
+                  summary_json = COALESCE(?, summary_json),
+                  error = ?,
+                  updated_at = ?,
+                  lease_until = 0
+              WHERE id = ? AND status IN ('queued', 'running')`,
+        args: [nextSummaryJson, safeErr, now, scanId],
+      });
+    }
+  }
+
+  private async activeProjectScans(owner: string, projectId: string): Promise<Scan[]> {
+    const tx = await this.db.transaction('write');
+    let rows: Row[];
+    try {
+      await this.recoverStaleScans(tx, owner, Date.now(), projectId);
+      const res = await tx.execute({
+        sql: "SELECT * FROM scans WHERE owner_id = ? AND project_id = ? AND status IN ('queued', 'running')",
+        args: [owner, projectId],
+      });
+      rows = res.rows;
+      await tx.commit();
+    } catch (error) {
+      await tx.rollback();
+      throw error;
+    } finally {
+      tx.close();
+    }
+    return this.hydrateScans(rows);
   }
 
   async scans(owner: string): Promise<Scan[]> {
@@ -698,18 +782,18 @@ export class Store {
     token: string
   ): Promise<RepositoryLink> {
     if (!(await this.ownedProject(owner, projectId))) {
-      throw new Error('المشروع غير موجود');
+      throw new HttpError(404, 'المشروع غير موجود');
     }
     const target = parseRepository(`https://github.com/${input.owner}/${input.name}`);
     validBranch(input.branch);
     if ((await this.activeProjectScans(owner, projectId)).length) {
-      throw new Error('ألغ الفحص النشط لهذا المشروع قبل تغيير المستودع');
+      throw new HttpError(400, 'ألغ الفحص النشط لهذا المشروع قبل تغيير المستودع');
     }
     if (token && !/^github_pat_[A-Za-z0-9_]{20,240}$/.test(token)) {
-      throw new Error('استخدم Fine-grained GitHub Token للقراءة فقط');
+      throw new HttpError(400, 'استخدم Fine-grained GitHub Token للقراءة فقط');
     }
     if (input.private && !token) {
-      throw new Error('المستودع الخاص يحتاج توكن قراءة');
+      throw new HttpError(400, 'المستودع الخاص يحتاج توكن قراءة');
     }
 
     const id = randomUUID();
@@ -801,10 +885,10 @@ export class Store {
     input: ApiConfigInput
   ): Promise<ApiConfigInfo> {
     if (!(await this.ownedProject(owner, projectId))) {
-      throw new Error('المشروع غير موجود');
+      throw new HttpError(404, 'المشروع غير موجود');
     }
     if ((await this.activeProjectScans(owner, projectId)).length) {
-      throw new Error('ألغ الفحص النشط قبل تغيير إعداد API');
+      throw new HttpError(400, 'ألغ الفحص النشط قبل تغيير إعداد API');
     }
     const config = parseApiConfig(input);
     const id = randomUUID();
@@ -902,18 +986,18 @@ export class Store {
     } = {}
   ): Promise<Scan> {
     const project = await this.ownedProject(owner, projectId);
-    if (!project) throw new Error('المشروع غير موجود');
+    if (!project) throw new HttpError(404, 'المشروع غير موجود');
 
     const repo = input.kind === 'repository' ? await this.repository(owner, projectId) : null;
     if (input.kind === 'repository' && !repo) {
-      throw new Error('اربط مستودع GitHub أولًا');
+      throw new HttpError(400, 'اربط مستودع GitHub أولًا');
     }
     if ((input.kind !== 'repository' || input.runtimeSecurity === true) && project.verified_until < Date.now()) {
-      throw new Error('يجب إثبات ملكية الموقع قبل الفحص');
+      throw new HttpError(400, 'يجب إثبات ملكية الموقع قبل الفحص');
     }
     const api = input.apiTests ? await this.apiConfig(owner, projectId) : null;
     if (input.apiTests && (input.kind !== 'repository' || !api || api.verifiedUntil <= Date.now())) {
-      throw new Error('جهّز ووثّق API قبل تفعيل مصفوفة القراءة');
+      throw new HttpError(400, 'جهّز ووثّق API قبل تفعيل مصفوفة القراءة');
     }
 
     const id = randomUUID();
@@ -932,12 +1016,13 @@ export class Store {
 
     const tx = await this.db.transaction('write');
     try {
+      await this.recoverStaleScans(tx, owner, now);
       const activeRes = await tx.execute({
         sql: "SELECT id FROM scans WHERE owner_id = ? AND status IN ('queued', 'running')",
         args: [owner],
       });
       if (activeRes.rows.length) {
-        throw new Error('يوجد فحص نشط بالفعل؛ انتظر اكتماله أو ألغِه');
+        throw new HttpError(400, 'يوجد فحص نشط بالفعل؛ انتظر اكتماله أو ألغِه');
       }
 
       const countRes = await tx.execute({
@@ -946,7 +1031,7 @@ export class Store {
       });
       const dailyLimit = Math.min(100, Math.max(1, Number(process.env.MAX_SCANS_PER_DAY) || 20));
       if (rowNum(countRes.rows[0], 'n') >= dailyLimit) {
-        throw new Error(`وصلت إلى حد الفحوص اليومي (${dailyLimit})`);
+        throw new HttpError(400, `وصلت إلى حد الفحوص اليومي (${dailyLimit})`);
       }
 
       await tx.execute({
@@ -1397,18 +1482,15 @@ export class Store {
 
   async allow(key: string, max: number, ms: number): Promise<boolean> {
     const now = Date.now();
-    await this.db.execute({
+    const res = await this.db.execute({
       sql: `INSERT INTO limits (key, count, reset) VALUES (?, 1, ?)
             ON CONFLICT(key) DO UPDATE SET
-              count = CASE WHEN reset < ? THEN 1 ELSE count + 1 END,
-              reset = CASE WHEN reset < ? THEN excluded.reset ELSE reset END`,
+              count = CASE WHEN limits.reset < ? THEN 1 ELSE limits.count + 1 END,
+              reset = CASE WHEN limits.reset < ? THEN excluded.reset ELSE limits.reset END
+            RETURNING count`,
       args: [key, now + ms, now, now],
     });
-    const res = await this.db.execute({
-      sql: 'SELECT count FROM limits WHERE key = ?',
-      args: [key],
-    });
-    const count = res.rows[0] ? rowNum(res.rows[0], 'count') : 0;
+    const count = res.rows[0] ? rowNum(res.rows[0], 'count') : max + 1;
     return count <= max;
   }
 }
@@ -1417,11 +1499,17 @@ let singletonPromise: Promise<Store> | undefined;
 
 export function getStore(): Promise<Store> {
   if (!singletonPromise) {
+    const tursoUrl = process.env.TURSO_DATABASE_URL?.trim();
+    const dataDir = process.env.DATA_DIR?.trim();
+    if ((process.env.VERCEL || process.env.NODE_ENV === 'production') && !tursoUrl && !dataDir) {
+      return Promise.reject(
+        new Error(
+          'TURSO_DATABASE_URL or DATA_DIR must be configured in production or Vercel environments'
+        )
+      );
+    }
     const url =
-      process.env.TURSO_DATABASE_URL ||
-      (process.env.DATA_DIR
-        ? resolve(process.env.DATA_DIR, 'aegis.sqlite')
-        : 'file:./data/aegis.sqlite');
+      tursoUrl || (dataDir ? resolve(dataDir, 'aegis.sqlite') : 'file:./data/aegis.sqlite');
     singletonPromise = Store.create(url).catch((error) => {
       singletonPromise = undefined;
       throw error;

@@ -3,19 +3,12 @@ import { after, NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
 import { redactText } from '../../../packages/findings/redact';
 import type { Store, User } from '@/lib/db';
+import { HttpError } from '@/lib/errors';
 import { redact } from '@/lib/redaction';
 import type { Project, Scan } from '@/lib/types';
 
+export { HttpError };
 export const SESSION_COOKIE_NAME = 'aegis_session';
-
-export class HttpError extends Error {
-  constructor(
-    public status: number,
-    message: string
-  ) {
-    super(message);
-  }
-}
 
 export function fail(status: number, message: string): never {
   throw new HttpError(status, message);
@@ -234,9 +227,17 @@ export function activeAiStatus() {
       patch: false,
     };
   }
+  if (process.env.OLLAMA_BASE_URL?.trim()) {
+    return {
+      provider: 'Ollama',
+      model: process.env.OLLAMA_MODEL?.trim() || 'qwen2.5:1.5b',
+      vision: false,
+      patch: false,
+    };
+  }
   return {
-    provider: 'Ollama',
-    model: process.env.OLLAMA_MODEL?.trim() || 'qwen2.5:1.5b',
+    provider: 'template-fallback',
+    model: 'deterministic',
     vision: false,
     patch: false,
   };
@@ -276,14 +277,16 @@ export function scrubText(value: string): string {
 }
 
 export function errorResponse(e: unknown): NextResponse {
-  const status = e instanceof HttpError ? e.status : 400;
-  const raw =
-    e instanceof z.ZodError
-      ? 'مدخلات غير صالحة'
-      : e instanceof Error
-        ? e.message
-        : 'تعذر تنفيذ الطلب';
-  return NextResponse.json({ error: scrubText(raw).slice(0, 300) }, { status });
+  if (e instanceof HttpError) {
+    return NextResponse.json(
+      { error: scrubText(e.message).slice(0, 300) },
+      { status: e.status }
+    );
+  }
+  if (e instanceof z.ZodError) {
+    return NextResponse.json({ error: 'مدخلات غير صالحة' }, { status: 400 });
+  }
+  return NextResponse.json({ error: 'تعذر تنفيذ الطلب' }, { status: 500 });
 }
 
 export async function withApiError(fn: () => Promise<NextResponse>): Promise<NextResponse> {

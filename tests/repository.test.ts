@@ -51,3 +51,13 @@ test('repository credentials require HTTPS or a loopback development origin',asy
  const {credentialOriginAllowed}=await import('../src/lib/repository/vault');
  assert.equal(credentialOriginAllowed('http://audit.example'),false);assert.equal(credentialOriginAllowed('https://audit.example'),true);assert.equal(credentialOriginAllowed('http://localhost:3000'),true);assert.equal(credentialOriginAllowed('http://localhost.evil.example'),false);
 });
+
+test('GitHub blob size allowance covers every supported manifest, not other files',async()=>{
+ const mk=(path:string,size:number)=>{const buf=Buffer.alloc(size,97);const sha=createHash('sha1').update('blob '+buf.length+'\0').update(buf).digest('hex');
+  const reader=new GitHubReader({owner:'a',name:'b'},'',async(url)=>({url,status:200,headers:{},body:JSON.stringify({encoding:'base64',content:buf.toString('base64')}),bytes:1,elapsedMs:1}));
+  return reader.blob({path,sha,size,mode:'100644'});};
+ const big=300*1024;
+ assert.equal((await mk('poetry.lock',big)).length,big);
+ assert.equal((await mk('requirements.txt',big)).length,big);
+ await assert.rejects(mk('src/big.ts',big));
+});

@@ -1,5 +1,6 @@
 import { redactText } from '../../packages/findings/redact';
 import { crawlStopLabels } from './crawl-labels';
+import { HttpError } from './errors';
 import { redact } from './redaction';
 import { scoreReport } from './scoring';
 import { getRuleSecurityMeta } from './security-metadata';
@@ -325,7 +326,8 @@ export function scanRemediationPrompt(
   lang: PromptLang = 'en',
 ): string {
   if (!scan.result || ['queued', 'running', 'failed', 'cancelled'].includes(scan.status)) {
-    throw new Error(
+    throw new HttpError(
+      400,
       lang === 'ar'
         ? 'انتظر انتهاء فحص يحتوي نتائج قبل إنشاء برومبت شامل.'
         : 'Wait for a completed scan with results before generating a remediation prompt.',
@@ -333,7 +335,8 @@ export function scanRemediationPrompt(
   }
   const all = scan.result.findings;
   if (findingIds?.some((id) => !all.some((f) => f.id === id))) {
-    throw new Error(
+    throw new HttpError(
+      400,
       lang === 'ar'
         ? 'معرف مشكلة غير موجود في هذا التقرير'
         : 'Finding ID not found in this report',

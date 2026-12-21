@@ -1,11 +1,11 @@
 FROM node:24-bookworm-slim
 WORKDIR /app
-ENV NEXT_TELEMETRY_DISABLED=1 PLAYWRIGHT_BROWSERS_PATH=/ms-playwright
+ENV NEXT_TELEMETRY_DISABLED=1
 COPY package.json package-lock.json ./
-RUN npm ci --no-audit --no-fund && npx playwright install --with-deps chromium
+RUN npm ci --no-audit --no-fund
 COPY . .
-RUN npm run build && mkdir -p /app/data && chown -R node:node /app/data /ms-playwright
-ENV NODE_ENV=production DATA_DIR=/app/data
+RUN npm run build
+ENV NODE_ENV=production
 USER node
 EXPOSE 3000
 CMD ["npm","run","start"]

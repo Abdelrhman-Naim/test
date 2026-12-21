@@ -430,3 +430,118 @@ test('FindingDetailModal renders CWE, OWASP 2021, attack vector, EPSS, suppress 
   assert.ok(html.includes('Suppress'));
   assert.ok(html.includes('AI Explain'));
 });
+
+test('workspace terminal scan poller reschedules with bounded backoff when getScan and refresh both fail', async () => {
+  const { createScanPoller } = await import('../src/components/workspace.tsx');
+  const scheduledDelays: number[] = [];
+  const scheduledFns: Array<() => void> = [];
+  let getScanCalls = 0;
+  let refreshCalls = 0;
+  let completedId = '';
+  let exhaustedId = '';
+
+  const poller = createScanPoller({
+    scanId: 'scan-retry',
+    baseIntervalMs: 1000,
+    maxTerminalRetries: 3,
+    scheduleTimer: (fn, delayMs) => {
+      scheduledDelays.push(delayMs);
+      scheduledFns.push(fn);
+      return scheduledFns.length as unknown as ReturnType<typeof setTimeout>;
+    },
+    cancelTimer: () => {},
+    getScanStatus: async () => ({
+      id: 'scan-retry',
+      status: 'completed',
+      stage: 'Done',
+      updated_at: 2000,
+      error: null,
+      events: [],
+    }),
+    getScan: async () => {
+      getScanCalls++;
+      throw new Error('502 Bad Gateway');
+    },
+    refresh: async () => {
+      refreshCalls++;
+      return false;
+    },
+    onEvents: () => {},
+    onActivePatch: () => {},
+    onComplete: (scan) => {
+      completedId = scan.id;
+    },
+    onTerminalRetryExhausted: (id) => {
+      exhaustedId = id;
+    },
+  });
+
+  // 3 retries -> delays 1000, 2000, 4000; 4th failure exhausts bound and stops scheduling
+  await poller.pollOnce();
+  assert.equal(getScanCalls, 1);
+  assert.equal(refreshCalls, 1);
+  assert.deepEqual(scheduledDelays, [1000]);
+
+  await poller.pollOnce();
+  await poller.pollOnce();
+  assert.deepEqual(scheduledDelays, [1000, 2000, 4000]);
+  assert.equal(exhaustedId, '');
+
+  await poller.pollOnce();
+  assert.equal(exhaustedId, 'scan-retry');
+  assert.equal(completedId, '');
+  assert.deepEqual(scheduledDelays, [1000, 2000, 4000]);
+
+  // Verify recovery when getScan succeeds on a retry
+  let attempt = 0;
+  const recoveryDelays: number[] = [];
+  const recoveryPoller = createScanPoller({
+    scanId: 'scan-recover',
+    baseIntervalMs: 1000,
+    maxTerminalRetries: 3,
+    scheduleTimer: (_fn, delayMs) => {
+      recoveryDelays.push(delayMs);
+      return recoveryDelays.length as unknown as ReturnType<typeof setTimeout>;
+    },
+    cancelTimer: () => {},
+    getScanStatus: async () => ({
+      id: 'scan-recover',
+      status: 'completed',
+      stage: 'Done',
+      updated_at: 2000,
+      error: null,
+      events: [],
+    }),
+    getScan: async () => {
+      attempt++;
+      if (attempt === 1) throw new Error('temporary error');
+      return {
+        scan: {
+          id: 'scan-recover',
+          project_id: 'p1',
+          owner_id: 'u1',
+          status: 'completed',
+          stage: 'Done',
+          created_at: 1,
+          updated_at: 2,
+          lease_until: 0,
+          error: null,
+          is_demo: 0,
+          result: null,
+        },
+      };
+    },
+    refresh: async () => false,
+    onEvents: () => {},
+    onActivePatch: () => {},
+    onComplete: (scan) => {
+      completedId = scan.id;
+    },
+  });
+
+  await recoveryPoller.pollOnce();
+  assert.deepEqual(recoveryDelays, [1000]);
+  await recoveryPoller.pollOnce();
+  assert.equal(completedId, 'scan-recover');
+  assert.deepEqual(recoveryDelays, [1000]);
+});

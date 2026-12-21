@@ -195,6 +195,10 @@ export async function runRepositoryJob(
               reject(new Error('أُلغي الفحص'));
             }
           })
+          .catch((error) => {
+            controller.abort();
+            reject(error instanceof Error ? error : new Error(String(error)));
+          })
           .finally(() => {
             checking = false;
           });
@@ -596,7 +600,11 @@ export async function runRepositoryJob(
     const apiWatch = setInterval(() => {
       if (apiChecking) return;
       apiChecking = true;
-      void checkRunning().finally(() => {
+      void checkRunning()
+        .catch(() => {
+          active = false;
+        })
+        .finally(() => {
         apiChecking = false;
       });
     }, 50);

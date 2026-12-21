@@ -25,7 +25,7 @@ const scanSchema = z.object({
   runtimeSecurity: z.boolean().optional(),
   apiTests: z.boolean().optional(),
   mode: z.enum(['full', 'quick']).optional(),
-  maxPages: z.number().int().min(1).max(10000).optional(),
+  maxPages: z.number().int().min(1).max(50).optional(),
 });
 
 async function runScanInBackground(scanId: string): Promise<void> {

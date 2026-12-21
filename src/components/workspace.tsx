@@ -39,7 +39,97 @@ import type { Finding, Project, RepositoryLink, Scan, ScanEvent } from '@/lib/ty
 
 // 2. Config / Constants
 const POLL_INTERVAL_MS = 3000;
+const MAX_TERMINAL_POLL_RETRIES = 5;
+const MAX_TERMINAL_BACKOFF_MS = 30_000;
 const ACTIVE_STATUSES = new Set<Scan['status']>(['queued', 'running']);
+
+export type ScanPollerDeps = {
+  scanId: string;
+  getScanStatus: (id: string) => Promise<ScanStatusSummary>;
+  getScan: (id: string) => Promise<{ scan: Scan }>;
+  refresh: () => Promise<boolean>;
+  onEvents: (scanId: string, events: ScanEvent[]) => void;
+  onActivePatch: (scanId: string, patch: ScanStatusSummary) => void;
+  onComplete: (scan: Scan) => void;
+  onTerminalRetryExhausted?: (scanId: string) => void;
+  baseIntervalMs?: number;
+  maxTerminalRetries?: number;
+  scheduleTimer?: (fn: () => void, delayMs: number) => ReturnType<typeof setTimeout>;
+  cancelTimer?: (timer: ReturnType<typeof setTimeout>) => void;
+};
+
+export function createScanPoller(deps: ScanPollerDeps) {
+  let cancelled = false;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let terminalRetries = 0;
+
+  const baseMs = deps.baseIntervalMs ?? POLL_INTERVAL_MS;
+  const maxRetries = deps.maxTerminalRetries ?? MAX_TERMINAL_POLL_RETRIES;
+  const scheduleTimer = deps.scheduleTimer ?? ((fn, ms) => setTimeout(fn, ms));
+  const cancelTimer = deps.cancelTimer ?? ((id) => clearTimeout(id));
+
+  const schedule = (delayMs: number) => {
+    if (!cancelled) {
+      timer = scheduleTimer(() => void pollOnce(), delayMs);
+    }
+  };
+
+  const pollOnce = async () => {
+    if (cancelled) return;
+    try {
+      const statusPatch = await deps.getScanStatus(deps.scanId);
+      if (cancelled) return;
+
+      deps.onEvents(deps.scanId, statusPatch.events);
+
+      if (ACTIVE_STATUSES.has(statusPatch.status)) {
+        terminalRetries = 0;
+        deps.onActivePatch(deps.scanId, statusPatch);
+        schedule(baseMs);
+        return;
+      }
+
+      // Terminal transition: fetch full Scan atomically before updating status
+      try {
+        const { scan: fullScan } = await deps.getScan(deps.scanId);
+        if (cancelled) return;
+        deps.onComplete(fullScan);
+      } catch {
+        if (cancelled) return;
+        let refreshed = false;
+        try {
+          refreshed = await deps.refresh();
+        } catch {
+          refreshed = false;
+        }
+        if (cancelled || refreshed) return;
+        terminalRetries += 1;
+        if (terminalRetries <= maxRetries) {
+          const backoffMs = Math.min(baseMs * Math.pow(2, terminalRetries - 1), MAX_TERMINAL_BACKOFF_MS);
+          schedule(backoffMs);
+        } else {
+          deps.onTerminalRetryExhausted?.(deps.scanId);
+        }
+      }
+    } catch {
+      schedule(baseMs);
+    }
+  };
+
+  return {
+    pollOnce,
+    start() {
+      schedule(baseMs);
+    },
+    stop() {
+      cancelled = true;
+      if (timer !== undefined) {
+        cancelTimer(timer);
+        timer = undefined;
+      }
+    },
+  };
+}
 
 // 3. Types
 export type State = {
@@ -155,21 +245,27 @@ function WorkspaceContent({
     window.scrollTo({ top: 0 });
   }, [tab]);
 
-  const refresh = useCallback(async () => {
-    if (preview) return;
+  const refresh = useCallback(async (): Promise<boolean> => {
+    if (preview) return true;
     try {
       const next = await api<State>('state');
       setState(next);
+      return true;
     } catch (e) {
       if (e instanceof ApiError && e.status === 401) {
         setState(null);
-      } else {
-        setError(e instanceof Error ? e.message : refreshFailedRef.current);
+        return true;
       }
+      setError(e instanceof Error ? e.message : refreshFailedRef.current);
+      return false;
     } finally {
       setLoading(false);
     }
   }, [preview]);
+
+  const onChangedRefresh = useCallback(async () => {
+    await refresh();
+  }, [refresh]);
 
   useEffect(() => {
     void refresh();
@@ -180,51 +276,20 @@ function WorkspaceContent({
 
   useEffect(() => {
     if (!activeScanId || preview) return;
-    let cancelled = false;
-    let timer: ReturnType<typeof setTimeout> | undefined;
-
-    const pollOnce = async () => {
-      try {
-        const statusPatch = await getScanStatus(activeScanId);
-        if (cancelled) return;
-
-        setLiveEvents((prev) => ({ ...prev, [activeScanId]: statusPatch.events }));
-
-        if (ACTIVE_STATUSES.has(statusPatch.status)) {
-          setState((prev) =>
-            prev
-              ? { ...prev, scans: patchActiveScanMeta(prev.scans, activeScanId, statusPatch) }
-              : prev,
-          );
-          if (!cancelled) {
-            timer = setTimeout(() => void pollOnce(), POLL_INTERVAL_MS);
-          }
-          return;
-        }
-
-        // Terminal transition: fetch full Scan atomically before updating status
-        try {
-          const { scan: fullScan } = await getScan(activeScanId);
-          if (cancelled) return;
-          setState((prev) =>
-            prev ? { ...prev, scans: replaceScanRecord(prev.scans, fullScan) } : prev,
-          );
-        } catch {
-          await refresh();
-        }
-      } catch {
-        if (!cancelled) {
-          timer = setTimeout(() => void pollOnce(), POLL_INTERVAL_MS);
-        }
-      }
-    };
-
-    timer = setTimeout(() => void pollOnce(), POLL_INTERVAL_MS);
-
-    return () => {
-      cancelled = true;
-      if (timer !== undefined) clearTimeout(timer);
-    };
+    const poller = createScanPoller({
+      scanId: activeScanId,
+      getScanStatus,
+      getScan,
+      refresh,
+      onEvents: (id, events) => setLiveEvents((prev) => ({ ...prev, [id]: events })),
+      onActivePatch: (id, patch) =>
+        setState((prev) => (prev ? { ...prev, scans: patchActiveScanMeta(prev.scans, id, patch) } : prev)),
+      onComplete: (fullScan) =>
+        setState((prev) => (prev ? { ...prev, scans: replaceScanRecord(prev.scans, fullScan) } : prev)),
+      onTerminalRetryExhausted: () => setError(refreshFailedRef.current),
+    });
+    poller.start();
+    return () => poller.stop();
   }, [activeScanId, preview, refresh]);
 
   useEffect(() => {
@@ -512,14 +577,14 @@ function WorkspaceContent({
                   projectName={p.name}
                   link={link}
                   preview={preview}
-                  onChanged={refresh}
+                  onChanged={onChangedRefresh}
                   onScan={() => openNewScan(p, 'repository')}
                 />
                 <ApiTestPanel
                   project={p}
                   config={state.apiConfigs?.find((c) => c.projectId === p.id)}
                   preview={preview}
-                  onChanged={refresh}
+                  onChanged={onChangedRefresh}
                 />
               </div>
             );
