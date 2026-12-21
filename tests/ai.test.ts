@@ -373,3 +373,54 @@ test('scanRemediationPrompt excludes suppressed findings by default and includes
   assert.ok(explicitPrompt.includes('42.50%'));
   assert.ok(explicitPrompt.includes('91.0%'));
 });
+
+test('enrichFinding scrubs secrets preceded by newlines or tabs before JSON serialization and keeps valid JSON', async () => {
+  await withEnv(
+    {
+      GEMINI_API_KEY: 'gem-test-key-123',
+      GROQ_API_KEY: 'groq-test-key-456',
+      OLLAMA_BASE_URL: 'http://localhost:11434',
+    },
+    async () => {
+      const secretA = 'sk_live_FAKESECRET1234567890';
+      const secretB = 'sk_live_FAKEOTHERSECRET987654';
+      const findingWithEscapedSecrets: Finding = {
+        ...baseFinding,
+        evidence: `Key:\n${secretA}\nToken:\t${secretB}\n${'x'.repeat(7000)}`,
+        recommendation: `Rotate:\n${secretA}`,
+      };
+
+      const capturedBodies: { provider: string; body: string }[] = [];
+      const inspectFetch: typeof fetch = async (input, init) => {
+        const url = String(input);
+        const body = String(init?.body ?? '');
+        capturedBodies.push({ provider: url, body });
+        if (url.includes('generativelanguage.googleapis.com')) {
+          return new Response('rate limit', { status: 429 });
+        }
+        if (url.includes('api.groq.com')) {
+          return new Response('rate limit', { status: 429 });
+        }
+        return new Response(JSON.stringify({ done: true, message: { content: 'Ollama OK' } }), { status: 200 });
+      };
+
+      const res = await enrichFinding(findingWithEscapedSecrets, 'en', inspectFetch);
+      assert.equal(res.provider, 'ollama');
+      assert.equal(capturedBodies.length, 3);
+
+      for (const { body } of capturedBodies) {
+        assert.ok(!body.includes(secretA), 'raw newline-preceded secret leaked');
+        assert.ok(!body.includes(secretB), 'raw tab-preceded secret leaked');
+        const parsed = JSON.parse(body);
+        const userText =
+          parsed.contents?.[0]?.parts?.[0]?.text ??
+          parsed.messages?.find((m: { role: string }) => m.role === 'user')?.content;
+        assert.equal(typeof userText, 'string');
+        const inner = JSON.parse(userText);
+        assert.equal(typeof inner.evidence, 'string');
+        assert.ok(!inner.evidence.includes(secretA));
+        assert.ok(!inner.evidence.includes(secretB));
+      }
+    },
+  );
+});
