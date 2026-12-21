@@ -58,7 +58,8 @@ test('security detail survives report and prompt export without secret values',a
  const {markdownReport,scanRemediationPrompt}=await import('../src/lib/prompts');
  const output=analyze(page({'set-cookie':'session=never-export-this; SameSite=None'}));
  const scan={id:'security-fixture',project_id:'p',owner_id:'u',status:'completed' as const,stage:'done',created_at:0,updated_at:0,lease_until:0,is_demo:1,error:null,result:{...output,pages:[{url:'https://example.com/',status:200,elapsedMs:1,bytes:1}],scope:'https://example.com/',engine:'fixture',errors:[]}};
- for(const text of [markdownReport(scan),scanRemediationPrompt(scan)]){assert.match(text,/Set-Cookie/);assert.match(text,/طريقة الفحص/);assert.ok(!text.includes('never-export-this'));}
+ for(const text of [markdownReport(scan,'ar'),scanRemediationPrompt(scan,undefined,'ar')]){assert.match(text,/Set-Cookie/);assert.match(text,/طريقة الفحص/);assert.ok(!text.includes('never-export-this'));}
+ for(const text of [markdownReport(scan,'en'),scanRemediationPrompt(scan,undefined,'en')]){assert.match(text,/Set-Cookie/);assert.match(text,/Method:/);assert.ok(!text.includes('never-export-this'));}
 });
 test('element-only CSP cannot claim protection for handlers and eval',()=>{
  assert.equal(check('security.csp',{'content-security-policy':"script-src-elem 'nonce-YWJj'"}).status,'fail');

@@ -194,7 +194,11 @@ test('Markdown export contains the same calculated percentages and counts as the
   const md = markdownReport(scan);
   assert.ok(md.includes('67%'));
   assert.ok(md.includes('Web & Transport Hardening'));
-  assert.ok(md.includes('نجاح الفحوص'));
+  assert.ok(md.includes('Weighted pass rate'));
+  const mdAr = markdownReport(scan, 'ar');
+  assert.ok(mdAr.includes('67%'));
+  assert.ok(mdAr.includes('Web & Transport Hardening'));
+  assert.ok(mdAr.includes('نجاح الفحوص'));
 });
 
 test('pages collected without any check records are an invalid legacy pipeline, not a normal 0/0 report', () => {
