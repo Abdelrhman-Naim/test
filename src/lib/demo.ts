@@ -8,7 +8,7 @@ import type { ScanResult } from './types';
 
 export function demoReport(): ScanResult {
   const html =
-    '<html><head><title>أكاديمية المعرفة</title></head><body><h1>تعلم. طوّر. انطلق.</h1><img src="/cover.webp"><input type="email"><script>const url="https://demo-project.supabase.co/rest/v1/courses";const key="sb_publishable_demo_public_key";</script></body></html>';
+    '<html><head><title>Academy Demo App</title></head><body><h1>Learn. Build. Ship.</h1><img src="/cover.webp"><input type="email"><script>const url="https://demo-project.supabase.co/rest/v1/courses";const key="sb_publishable_demo_public_key";</script></body></html>';
   const output = analyze({
     url: 'https://academy.example/',
     status: 200,
@@ -26,7 +26,7 @@ export function demoReport(): ScanResult {
   const attackSurface = demoCoverage.find((c) => c.id === 'attack_surface');
   if (attackSurface) {
     attackSurface.detail =
-      'عينة اصطناعية لاكتشاف مراجع API ونطاقات crt.sh الفرعية دون طلبات خارجية.';
+      'Synthetic fixture discovering API references and crt.sh subdomains without external network calls.';
   }
 
   return normalizeLegacyResult({
@@ -41,7 +41,7 @@ export function demoReport(): ScanResult {
       discoveryLimited: false,
       stopReason: 'exhausted',
       skippedSamples: [],
-      discoveryWarnings: ['هذه عينة اصطناعية؛ لم يحدث زحف حي.'],
+      discoveryWarnings: ['Synthetic demo sample; no live crawl was executed.'],
     },
     events: [
       {
@@ -49,21 +49,21 @@ export function demoReport(): ScanResult {
         at: 1793970000000,
         phase: 'fetch',
         status: 'done',
-        message: 'مصدر HTML اصطناعي للتوضيح؛ لم يطلب موقع خارجي.',
+        message: 'Loaded synthetic HTML fixture; no external target requested.',
       },
       {
         id: '2',
         at: 1793970001000,
         phase: 'analyze',
         status: 'done',
-        message: `حللت العينة الاصطناعية: ${output.checks.length} نتيجة قاعدة.`,
+        message: `Evaluated synthetic sample: ${output.checks.length} security rule checks.`,
       },
       {
         id: '3',
         at: 1793970002000,
         phase: 'complete',
         status: 'done',
-        message: 'اكتملت العينة التوضيحية فقط.',
+        message: 'Demo security report finalized.',
       },
     ],
     findings: output.findings,
@@ -82,17 +82,17 @@ export function demoReport(): ScanResult {
         status: 'completed',
         count: 2,
         checkedAt: 1793970001000,
-        detail: 'بيانات توضيحية لسجلات الشهادات؛ لم يتصل بـ crt.sh.',
+        detail: 'Synthetic certificate transparency fixture; no live crt.sh query performed.',
       },
       urlhaus: {
         status: 'not_configured',
         checkedHosts: 0,
         matches: 0,
         checkedAt: 1793970001000,
-        detail: 'معاينة توضيحية؛ فحص URLhaus اختياري ولم يفعّل في المثال.',
+        detail: 'URLhaus lookup is optional and disabled in demo mode.',
       },
     },
-    errors: ['هذا تقرير توضيحي من HTML اصطناعي؛ لم يُطلب أي رابط خارجي.'],
+    errors: ['Synthetic demo fixture report; no external target was requested.'],
     scope: 'https://academy.example/',
     engine: 'aegis-link-audit@0.12.0 • fixture',
   });
@@ -152,7 +152,7 @@ export async function demoRepositoryReport(): Promise<ScanResult> {
   const depResults = dependencyResults(
     dependencyAudit,
     base,
-    (file) => `${base}/blob/${commit}/${file.split('/').map(encodeURIComponent).join('/')}`
+    (file) => `${base}/blob/${commit}/${file.split('/').map(encodeURIComponent).join('/')}`,
   );
   const scopeChecks = repositoryScopeChecks(base).filter((c) => c.rule !== 'repo.dependencies-cve');
 
@@ -160,7 +160,7 @@ export async function demoRepositoryReport(): Promise<ScanResult> {
     dependencyAudit,
     runtimeSecurity: {
       status: 'not_enabled',
-      detail: 'المعاينة لا تفحص تطبيقًا حيًا؛ وثّق نطاق مشروعك وفعّل الخيار في الفحص الحقيقي.',
+      detail: 'Demo mode does not probe a live deployed runtime.',
     },
     repository: {
       owner: 'aegis-demo',
@@ -204,14 +204,14 @@ export async function demoRepositoryReport(): Promise<ScanResult> {
         status: 'completed',
         count: 1,
         checkedAt: 1793970000000,
-        detail: 'عينة اصطناعية لنطاق فرعي في التقرير التوضيحي.',
+        detail: 'Synthetic subdomain fixture entry in demo report.',
       },
       urlhaus: {
         status: 'not_configured',
         checkedHosts: 0,
         matches: 0,
         checkedAt: 1793970000000,
-        detail: 'فحص URLhaus اختياري ولم يفعّل في المعاينة.',
+        detail: 'URLhaus lookup is optional and disabled in demo mode.',
       },
     },
     coverage: [
@@ -219,35 +219,35 @@ export async function demoRepositoryReport(): Promise<ScanResult> {
         id: 'web_transport',
         label: 'Web & Transport Hardening',
         status: 'not_run',
-        detail: 'فحص التطبيق المنشور غير مفعّل في العينة الاصطناعية.',
+        detail: 'Live deployed runtime check is not enabled in the synthetic fixture.',
       },
       {
         id: 'attack_surface',
         label: 'Attack Surface & Exposure',
         status: 'partial',
-        detail: 'اكتشاف مراجع API من الكود الاصطناعي دون إرسال طلبات خارجية.',
+        detail: 'Extracted API references from synthetic source without external requests.',
       },
       {
         id: 'secrets',
         label: 'Secrets & Credential Leaks',
         status: 'partial',
-        detail: 'عينة كود اصطناعية فقط؛ لا تحتوي على أسرار حقيقية.',
+        detail: 'Synthetic source sample only; contains no real credentials.',
       },
       {
         id: 'code_auth_db',
         label: 'Code, Auth & DB Security',
         status: 'partial',
-        detail: 'قواعد تحليل ثابت اصطناعية على مثال TypeScript.',
+        detail: 'Static AST and source rules evaluated on synthetic TypeScript fixture.',
       },
       {
         id: 'dependencies',
         label: 'Dependencies & Exploit Intel',
         status: 'partial',
-        detail: 'عينة توضيحية لنتائج OSV وFIRST EPSS دون اتصال خارجي.',
+        detail: 'Synthetic OSV advisory and FIRST EPSS score without external calls.',
       },
     ],
     pages: [],
-    errors: ['عينة كود توضيحية؛ لا مستودع GitHub حي مرتبط بهذا المثال.'],
+    errors: ['Synthetic repository fixture; no live GitHub repository accessed.'],
     scope: base,
     engine: 'aegis-repository-security@0.12.0 • fixture',
     events: [
@@ -256,7 +256,7 @@ export async function demoRepositoryReport(): Promise<ScanResult> {
         at: 1793970000000,
         phase: 'analyze',
         status: 'done',
-        message: 'حلل ملف كود اصطناعي وعينة اعتماديات؛ لم يتصل GitHub أو OSV.',
+        message: 'Analyzed synthetic source file and lockfile fixture without external GitHub or OSV calls.',
       },
     ],
   });

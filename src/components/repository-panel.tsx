@@ -1,11 +1,241 @@
 'use client';
-import {useState} from 'react';
-import {GitBranch,Link2,LoaderCircle,Play,Unplug} from 'lucide-react';
-import {api} from '../lib/client-api';
-import type {RepositoryLink} from '../lib/types';
-export default function RepositoryPanel({projectId,projectName,link,preview=false,onChanged,onScan}:{projectId:string;projectName:string;link?:RepositoryLink;preview?:boolean;onChanged:()=>Promise<void>;onScan:()=>void}){
- const [editing,setEditing]=useState(!link),[url,setUrl]=useState(link?`https://github.com/${link.owner}/${link.name}`:''),[branch,setBranch]=useState(link?.branch??''),[token,setToken]=useState(''),[authorized,setAuthorized]=useState(false),[busy,setBusy]=useState(''),[error,setError]=useState('');
- async function connect(){setBusy('link');setError('');try{await api(`projects/${projectId}/repository`,'POST',{url,branch,token,authorized});setToken('');setEditing(false);await onChanged();}catch(e){setError(e instanceof Error?e.message:'تعذر الربط');}finally{setBusy('');}}
- async function disconnect(){setBusy('unlink');setError('');try{await api(`projects/${projectId}/repository`,'DELETE',{});setToken('');setEditing(true);await onChanged();}catch(e){setError(e instanceof Error?e.message:'تعذر فك الربط');}finally{setBusy('');}}
- return <section className="repository-panel card" aria-label={'مستودع '+projectName}><header><span className="setting-icon"><GitBranch size={23}/></span><div><h2>{projectName}</h2><p>اربط مستودعًا واحدًا وفرعًا محددًا لهذا المشروع.</p></div></header>{error&&<p className="alert error" role="alert">{error}</p>}{link&&<div className="repository-connected"><b dir="ltr">{link.owner}/{link.name}</b><span><GitBranch size={14}/><bdi>{link.branch}</bdi> · {link.private?'خاص':'عام'} · {link.hasToken?'توكن محفوظ مشفّرًا':'قراءة عامة'}</span><div><button type="button" className="primary" disabled={!!busy||preview} onClick={onScan}><Play size={15}/> فحص المستودع</button><button type="button" className="secondary" disabled={!!busy} onClick={()=>setEditing(!editing)}>{preview?'معاينة نموذج الربط':'تغيير الربط'}</button><button type="button" className="secondary" disabled={!!busy||preview} onClick={disconnect}><Unplug size={15}/> فك الربط وإلغاء فحصه الجاري</button></div></div>}{editing&&<div className="repository-form"><label>رابط مستودع GitHub<input dir="ltr" type="url" autoComplete="off" placeholder="https://github.com/owner/repository" value={url} onChange={e=>setUrl(e.target.value)} disabled={preview}/></label><label>الفرع<input dir="ltr" autoComplete="off" placeholder="اتركه فارغًا لاستخدام الفرع الافتراضي" value={branch} onChange={e=>setBranch(e.target.value)} disabled={preview}/></label><label>Fine-grained GitHub Token — اختياري للمستودع العام<input dir="ltr" type="password" autoComplete="new-password" spellCheck={false} placeholder="github_pat_…" value={token} onChange={e=>setToken(e.target.value)} disabled={preview}/></label><p className="muted">للمستودع الخاص، أنشئ توكن واختر Only select repositories ثم هذا المستودع فقط، وصلاحية Contents: Read-only. يرسل إلى سيرفر المنصة ويستخدم للقراءة من GitHub؛ لا يُعرض مجددًا. إعادة الربط بدون توكن تزيل بيانات الدخول السابقة.</p><details><summary>كيف أجهّز توكن GitHub؟</summary><ol><li>افتح GitHub ← Settings ← Developer settings ← Personal access tokens ← Fine-grained tokens.</li><li>اختر صاحب المستودع وOnly select repositories، وحدد الريبو المطلوب وتاريخ انتهاء مناسبًا.</li><li>ضمن Repository permissions اختر Contents: Read-only. Metadata للقراءة تضاف تلقائيًا.</li><li>انسخ التوكن إلى هذا الحقل داخل منصتك. قد تحتاج المؤسسة الموافقة عليه.</li></ol><p>المستودعات العامة تعمل بدون توكن، لكن حد GitHub غير الموثق قد لا يكفي للمشاريع الكبيرة. يمكن استخدام توكن قراءة محدود أيضًا.</p></details><label className="checkbox-label"><input type="checkbox" checked={authorized} onChange={e=>setAuthorized(e.target.checked)} disabled={preview}/><span>أفوض المنصة بقراءة هذا المستودع وتحليله، ولدي صلاحية لذلك.</span></label><button type="button" className="primary" disabled={!!busy||!authorized||!url||preview} onClick={connect}>{busy==='link'?<LoaderCircle className="spin" size={16}/>:<Link2 size={16}/>} التحقق وربط المستودع</button></div>}{preview&&<p className="notice-box">الربط الفعلي يتطلب حسابًا ومشروعًا؛ لا ترسل توكنًا في المعاينة التوضيحية.</p>}<p className="repository-footnote">قراءة وتحليل ثابت فقط. لا تشغيل أو تثبيت حزم أو تعديل للمستودع. إلغاء الربط يوقف فحوصه النشطة.</p></section>;
+
+// 1. Imports
+import { useState } from 'react';
+import { GitBranch, Link2, LoaderCircle, Play, Unplug } from 'lucide-react';
+import { api } from '@/lib/client-api';
+import { useI18n } from '@/lib/i18n';
+import type { RepositoryLink } from '@/lib/types';
+
+// 2. Config / Constants
+const REPO_URL_PLACEHOLDER = 'https://github.com/owner/repository';
+
+// 3. Types
+type RepositoryPanelProps = {
+  projectId: string;
+  projectName: string;
+  link?: RepositoryLink;
+  preview?: boolean;
+  onChanged: () => Promise<void>;
+  onScan: () => void;
+};
+
+// 4. Helpers / Hooks
+function buildRepoSummary(
+  link: RepositoryLink,
+  labels: { privateLabel: string; publicLabel: string; tokenSaved: string; publicRead: string },
+): string {
+  const visibility = link.private ? labels.privateLabel : labels.publicLabel;
+  const auth = link.hasToken ? labels.tokenSaved : labels.publicRead;
+  return `${visibility} · ${auth}`;
+}
+
+// 5. Sub-components
+function ConnectedRepoCard({
+  link,
+  busy,
+  preview,
+  editing,
+  onScan,
+  onToggleEdit,
+  onDisconnect,
+}: {
+  link: RepositoryLink;
+  busy: string;
+  preview: boolean;
+  editing: boolean;
+  onScan: () => void;
+  onToggleEdit: () => void;
+  onDisconnect: () => void;
+}) {
+  const { t } = useI18n();
+  const metaText = buildRepoSummary(link, t.repository);
+
+  return (
+    <div className="repository-connected">
+      <b dir="ltr">
+        {link.owner}/{link.name}
+      </b>
+      <span>
+        <GitBranch size={14} />
+        <bdi>{link.branch}</bdi> · {metaText}
+      </span>
+      <div>
+        <button type="button" className="primary" disabled={!!busy || preview} onClick={onScan}>
+          <Play size={15} /> {t.repository.scanRepoBtn}
+        </button>
+        <button type="button" className="secondary" disabled={!!busy} onClick={onToggleEdit}>
+          {preview ? t.repository.previewLinkBtn : editing ? t.common.cancel : t.repository.changeLinkBtn}
+        </button>
+        <button type="button" className="secondary" disabled={!!busy || preview} onClick={onDisconnect}>
+          <Unplug size={15} /> {t.repository.unlinkBtn}
+        </button>
+      </div>
+    </div>
+  );
+}
+
+function TokenGuideDetails() {
+  const { t } = useI18n();
+  return (
+    <details>
+      <summary>{t.repository.guideSummary}</summary>
+      <ol>
+        {t.repository.guideSteps.map((step) => (
+          <li key={step}>{step}</li>
+        ))}
+      </ol>
+      <p>{t.repository.guideNote}</p>
+    </details>
+  );
+}
+
+// 6. Main Component
+export default function RepositoryPanel({
+  projectId,
+  projectName,
+  link,
+  preview = false,
+  onChanged,
+  onScan,
+}: RepositoryPanelProps) {
+  const { t } = useI18n();
+  const [editing, setEditing] = useState(!link);
+  const [url, setUrl] = useState(link ? `https://github.com/${link.owner}/${link.name}` : '');
+  const [branch, setBranch] = useState(link?.branch ?? '');
+  const [token, setToken] = useState('');
+  const [authorized, setAuthorized] = useState(false);
+  const [busy, setBusy] = useState('');
+  const [error, setError] = useState('');
+
+  async function connect() {
+    setBusy('link');
+    setError('');
+    try {
+      await api(`projects/${projectId}/repository`, 'POST', { url, branch, token, authorized });
+      setToken('');
+      setEditing(false);
+      await onChanged();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : t.repository.linkFailed);
+    } finally {
+      setBusy('');
+    }
+  }
+
+  async function disconnect() {
+    setBusy('unlink');
+    setError('');
+    try {
+      await api(`projects/${projectId}/repository`, 'DELETE', {});
+      setToken('');
+      setEditing(true);
+      await onChanged();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : t.repository.unlinkFailed);
+    } finally {
+      setBusy('');
+    }
+  }
+
+  return (
+    <section className="repository-panel card" aria-label={`${t.repository.ariaPrefix} ${projectName}`}>
+      <header>
+        <span className="setting-icon">
+          <GitBranch size={23} />
+        </span>
+        <div>
+          <h2>{projectName}</h2>
+          <p>{t.repository.subtitle}</p>
+        </div>
+      </header>
+
+      {error && (
+        <p className="alert error" role="alert">
+          {error}
+        </p>
+      )}
+
+      {link && (
+        <ConnectedRepoCard
+          link={link}
+          busy={busy}
+          preview={preview}
+          editing={editing}
+          onScan={onScan}
+          onToggleEdit={() => setEditing((prev) => !prev)}
+          onDisconnect={disconnect}
+        />
+      )}
+
+      {editing && (
+        <div className="repository-form">
+          <label>
+            {t.repository.repoUrlLabel}
+            <input
+              dir="ltr"
+              type="url"
+              autoComplete="off"
+              placeholder={REPO_URL_PLACEHOLDER}
+              value={url}
+              onChange={(e) => setUrl(e.target.value)}
+              disabled={preview}
+            />
+          </label>
+
+          <label>
+            {t.repository.branchInputLabel}
+            <input
+              dir="ltr"
+              autoComplete="off"
+              placeholder={t.repository.branchInputPlaceholder}
+              value={branch}
+              onChange={(e) => setBranch(e.target.value)}
+              disabled={preview}
+            />
+          </label>
+
+          <label>
+            {t.repository.tokenLabel}
+            <input
+              dir="ltr"
+              type="password"
+              autoComplete="new-password"
+              spellCheck={false}
+              placeholder={t.repository.tokenPlaceholder}
+              value={token}
+              onChange={(e) => setToken(e.target.value)}
+              disabled={preview}
+            />
+          </label>
+
+          <p className="muted">{t.repository.tokenHint}</p>
+          <TokenGuideDetails />
+
+          <label className="checkbox-label">
+            <input
+              type="checkbox"
+              checked={authorized}
+              onChange={(e) => setAuthorized(e.target.checked)}
+              disabled={preview}
+            />
+            <span>{t.repository.authCheckbox}</span>
+          </label>
+
+          <button
+            type="button"
+            className="primary"
+            disabled={!!busy || !authorized || !url || preview}
+            onClick={connect}
+          >
+            {busy === 'link' ? <LoaderCircle className="spin" size={16} /> : <Link2 size={16} />}
+            {t.repository.verifyAndLinkBtn}
+          </button>
+        </div>
+      )}
+
+      {preview && <p className="notice-box">{t.repository.previewNotice}</p>}
+      <p className="repository-footnote">{t.repository.footnote}</p>
+    </section>
+  );
 }

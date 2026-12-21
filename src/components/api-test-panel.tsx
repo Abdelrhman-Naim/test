@@ -1,12 +1,255 @@
 'use client';
-import {useState} from 'react';
-import {api} from '../lib/client-api';
-import type {ApiConfigInfo} from '../lib/api-tests';
-import type {Project} from '../lib/types';
-export default function ApiTestPanel({project,config,preview,onChanged}:{project:Project;config?:ApiConfigInfo;preview:boolean;onChanged:()=>Promise<void>}){
- const [editing,setEditing]=useState(false),[busy,setBusy]=useState(false),[error,setError]=useState('');
- const [form,setForm]=useState({origin:'',kind:'api',proofPath:'/.well-known/aegis-audit.txt',publicKey:'',tokenA:'',tokenB:'',pathA:'',pathB:'',markerA:'aegis-test-owner-a',markerB:'aegis-test-owner-b',staging:false});
- async function act(action:'save'|'verify'|'delete'){setBusy(true);setError('');try{await api(`projects/${project.id}/api-tests`,action==='delete'?'DELETE':'POST',action==='save'?form:{action});if(action==='save'){setForm({...form,tokenA:'',tokenB:'',publicKey:''});setEditing(false);}await onChanged();}catch(e){setError(e instanceof Error?e.message:'تعذر إعداد API');}finally{setBusy(false);}}
- const field=(key:keyof typeof form,label:string,placeholder='',secret=false)=><label key={key}>{label}<input dir="ltr" type={secret?'password':'text'} autoComplete="off" value={String(form[key])} placeholder={placeholder} required={key!=='publicKey'} maxLength={secret?4096:1500} onChange={e=>setForm({...form,[key]:e.target.value})}/></label>;
- return <section className="card api-test-panel"><h2>إعداد اختياري متقدم — اختبار عزل حسابين</h2><p>اكتشاف روابط API وSupabase تلقائي في الفحص ولا يحتاج هذه الإعدادات. هذا إعداد اختبار عزل الحسابات لـ{project.name} فقط، حتى لو كان API على نطاق Supabase منفصل. يختبر موردين تجريبيين بحسابين وزائر، بست حالات مسجلة.</p><p className="notice-box">بيئة اختبار تملكها فقط. طلبات GET، بلا إنشاء أو تعديل أو حذف بيانات. النتائج تخص موارد الاختبار المحددة ولا تثبت سلامة كل السياسات والعمليات.</p>{error&&<p className="alert error" role="alert">{error}</p>}{config&&<div><p><bdi>{config.origin}</bdi> · {config.verifiedUntil>Date.now()?'موثّق وجاهز':'يحتاج إثبات ملكية API'}</p><p>ضع الرمز التالي وحده في ملف نصي على <bdi>{config.origin+config.proofPath}</bdi>. يمكن استخدام ملف في bucket عام مخصص للتحقق على Supabase.</p><code dir="ltr">{project.token}</code><div className="button-row"><button type="button" className="secondary" disabled={busy||preview} onClick={()=>act('verify')}>تحقق من أصل API</button><button type="button" className="secondary" disabled={busy||preview} onClick={()=>act('delete')}>حذف الإعداد وإلغاء فحصه</button></div></div>}<button type="button" className="secondary" onClick={()=>setEditing(!editing)}>{config?'استبدال الإعداد':'إعداد اختبار API'}</button>{editing&&<form className="repository-form" onSubmit={e=>{e.preventDefault();void act('save');}}>{field('origin','أصل API — HTTPS بلا مسار','https://your-project.supabase.co')}<label>نوع المورد<select value={form.kind} onChange={e=>setForm({...form,kind:e.target.value})}><option value="api">API يعيد JSON</option><option value="supabase">Supabase REST — جدول تجريبي</option><option value="storage">Supabase Storage — ملف نصي تجريبي</option></select></label>{field('proofPath','مسار ملف إثبات الملكية')}{field('publicKey','مفتاح publishable / anon عام لـSupabase','sb_publishable_…',true)}{field('tokenA','Access token لحساب الاختبار A','',true)}{field('tokenB','Access token لحساب الاختبار B','',true)}<p>استخدم حسابين عاديين مختلفين، بلا admin أو service_role. لا تُعرض التوكنات بعد الحفظ، وتُحفظ مشفرة على السيرفر.</p>{field('pathA','مسار قراءة المورد المملوك لـA','/rest/v1/aegis_fixtures?select=marker&id=eq.UUID_A&limit=1')}{field('markerA','علامة المورد A')}{field('pathB','مسار قراءة المورد المملوك لـB','/rest/v1/aegis_fixtures?select=marker&id=eq.UUID_B&limit=1')}{field('markerB','علامة المورد B')}<p>أنشئ الموردين في بيئة الاختبار: JSON يحوي قيمة العلامة حرفيًا في حقل، أو ملف نصي محتواه العلامة فقط. لا تستخدم بيانات عملاء. يجب أن يقرأ كل حساب مورده أولًا قبل اختبار منعه من مورد الآخر.</p><label className="checkbox-label"><input type="checkbox" checked={form.staging} onChange={e=>setForm({...form,staging:e.target.checked})}/><span>أملك هذا الهدف وأفوض الاختبار؛ هذه بيئة اختبار بموردين وحسابين تجريبيين وليست بيانات إنتاج.</span></label><button className="primary" disabled={busy||preview||!form.staging}>حفظ الإعداد مشفرًا</button></form>}</section>;
+
+// 1. Imports
+import { useState } from 'react';
+import type { ApiConfigInfo } from '@/lib/api-tests';
+import { api } from '@/lib/client-api';
+import { useI18n } from '@/lib/i18n';
+import type { Project } from '@/lib/types';
+
+// 2. Config / Constants
+const INITIAL_FORM = {
+  origin: '',
+  kind: 'api',
+  proofPath: '/.well-known/aegis-audit.txt',
+  publicKey: '',
+  tokenA: '',
+  tokenB: '',
+  pathA: '',
+  pathB: '',
+  markerA: 'aegis-test-owner-a',
+  markerB: 'aegis-test-owner-b',
+  staging: false,
+};
+
+// 3. Types
+type ApiFormState = typeof INITIAL_FORM;
+
+type ApiTestPanelProps = {
+  project: Project;
+  config?: ApiConfigInfo;
+  preview: boolean;
+  onChanged: () => Promise<void>;
+};
+
+// 4. Helpers / Hooks
+function buildFieldConfig(t: ReturnType<typeof useI18n>['t']) {
+  return {
+    origin: { label: t.apiTest.originLabel, placeholder: t.apiTest.originPlaceholder, secret: false },
+    proofPath: { label: t.apiTest.proofPathLabel, placeholder: '/.well-known/aegis-audit.txt', secret: false },
+    publicKey: { label: t.apiTest.publicKeyLabel, placeholder: t.apiTest.publicKeyPlaceholder, secret: true },
+    tokenA: { label: t.apiTest.tokenALabel, placeholder: '', secret: true },
+    tokenB: { label: t.apiTest.tokenBLabel, placeholder: '', secret: true },
+    pathA: { label: t.apiTest.pathALabel, placeholder: t.apiTest.pathAPlaceholder, secret: false },
+    markerA: { label: t.apiTest.markerALabel, placeholder: 'aegis-test-owner-a', secret: false },
+    pathB: { label: t.apiTest.pathBLabel, placeholder: t.apiTest.pathBPlaceholder, secret: false },
+    markerB: { label: t.apiTest.markerBLabel, placeholder: 'aegis-test-owner-b', secret: false },
+  } as const;
+}
+
+// 5. Sub-components
+function TextInputField({
+  label,
+  value,
+  placeholder,
+  secret,
+  required,
+  onChange,
+}: {
+  label: string;
+  value: string;
+  placeholder: string;
+  secret: boolean;
+  required: boolean;
+  onChange: (next: string) => void;
+}) {
+  return (
+    <label>
+      {label}
+      <input
+        dir="ltr"
+        type={secret ? 'password' : 'text'}
+        autoComplete="off"
+        value={value}
+        placeholder={placeholder}
+        required={required}
+        maxLength={secret ? 4096 : 1500}
+        onChange={(e) => onChange(e.target.value)}
+      />
+    </label>
+  );
+}
+
+function ActiveApiConfigCard({
+  config,
+  projectToken,
+  busy,
+  preview,
+  onVerify,
+  onDelete,
+}: {
+  config: ApiConfigInfo;
+  projectToken: string;
+  busy: boolean;
+  preview: boolean;
+  onVerify: () => void;
+  onDelete: () => void;
+}) {
+  const { t } = useI18n();
+  const isVerified = config.verifiedUntil > Date.now();
+
+  return (
+    <div>
+      <p>
+        <bdi>{config.origin}</bdi> · {isVerified ? t.apiTest.verifiedReady : t.apiTest.needsVerify}
+      </p>
+      <p>
+        {t.apiTest.verifyHint} <bdi>{config.origin + config.proofPath}</bdi>
+      </p>
+      <code dir="ltr">{projectToken}</code>
+      <div className="button-row">
+        <button type="button" className="secondary" disabled={busy || preview} onClick={onVerify}>
+          {t.apiTest.verifyOriginBtn}
+        </button>
+        <button type="button" className="secondary" disabled={busy || preview} onClick={onDelete}>
+          {t.apiTest.deleteConfigBtn}
+        </button>
+      </div>
+    </div>
+  );
+}
+
+// 6. Main Component
+export default function ApiTestPanel({ project, config, preview, onChanged }: ApiTestPanelProps) {
+  const { t } = useI18n();
+  const [editing, setEditing] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const [form, setForm] = useState<ApiFormState>(INITIAL_FORM);
+  const fields = buildFieldConfig(t);
+
+  async function runAction(action: 'save' | 'verify' | 'delete') {
+    setBusy(true);
+    setError('');
+    try {
+      await api(
+        `projects/${project.id}/api-tests`,
+        action === 'delete' ? 'DELETE' : 'POST',
+        action === 'save' ? form : { action },
+      );
+      if (action === 'save') {
+        setForm((prev) => ({ ...prev, tokenA: '', tokenB: '', publicKey: '' }));
+        setEditing(false);
+      }
+      await onChanged();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : t.apiTest.saveFailed);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  function updateField<K extends keyof ApiFormState>(key: K, value: ApiFormState[K]) {
+    setForm((prev) => ({ ...prev, [key]: value }));
+  }
+
+  return (
+    <section className="card api-test-panel">
+      <h2>{t.apiTest.title}</h2>
+      <p>
+        {t.apiTest.desc} {project.name}.
+      </p>
+      <p className="notice-box">{t.apiTest.notice}</p>
+
+      {error && (
+        <p className="alert error" role="alert">
+          {error}
+        </p>
+      )}
+
+      {config && (
+        <ActiveApiConfigCard
+          config={config}
+          projectToken={project.token}
+          busy={busy}
+          preview={preview}
+          onVerify={() => void runAction('verify')}
+          onDelete={() => void runAction('delete')}
+        />
+      )}
+
+      <button type="button" className="secondary" onClick={() => setEditing((prev) => !prev)}>
+        {config ? t.apiTest.replaceConfigBtn : t.apiTest.setupConfigBtn}
+      </button>
+
+      {editing && (
+        <form
+          className="repository-form"
+          onSubmit={(e) => {
+            e.preventDefault();
+            void runAction('save');
+          }}
+        >
+          <TextInputField
+            label={fields.origin.label}
+            value={form.origin}
+            placeholder={fields.origin.placeholder}
+            secret={fields.origin.secret}
+            required
+            onChange={(v) => updateField('origin', v)}
+          />
+
+          <label>
+            {t.apiTest.resourceKindLabel}
+            <select value={form.kind} onChange={(e) => updateField('kind', e.target.value)}>
+              <option value="api">{t.apiTest.kinds.api}</option>
+              <option value="supabase">{t.apiTest.kinds.supabase}</option>
+              <option value="storage">{t.apiTest.kinds.storage}</option>
+            </select>
+          </label>
+
+          {(['proofPath', 'publicKey', 'tokenA', 'tokenB'] as const).map((key) => (
+            <TextInputField
+              key={key}
+              label={fields[key].label}
+              value={form[key]}
+              placeholder={fields[key].placeholder}
+              secret={fields[key].secret}
+              required={key !== 'publicKey'}
+              onChange={(v) => updateField(key, v)}
+            />
+          ))}
+
+          <p>{t.apiTest.tokenHint}</p>
+
+          {(['pathA', 'markerA', 'pathB', 'markerB'] as const).map((key) => (
+            <TextInputField
+              key={key}
+              label={fields[key].label}
+              value={form[key]}
+              placeholder={fields[key].placeholder}
+              secret={fields[key].secret}
+              required
+              onChange={(v) => updateField(key, v)}
+            />
+          ))}
+
+          <p>{t.apiTest.fixtureHint}</p>
+
+          <label className="checkbox-label">
+            <input
+              type="checkbox"
+              checked={form.staging}
+              onChange={(e) => updateField('staging', e.target.checked)}
+            />
+            <span>{t.apiTest.stagingCheckbox}</span>
+          </label>
+
+          <button type="submit" className="primary" disabled={busy || preview || !form.staging}>
+            {t.apiTest.saveEncryptedBtn}
+          </button>
+        </form>
+      )}
+    </section>
+  );
 }

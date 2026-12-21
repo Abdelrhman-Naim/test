@@ -1,114 +1,956 @@
 'use client';
-import ApiTestPanel from './api-test-panel';
-import type {ApiConfigInfo} from '../lib/api-tests';
-import RepositoryPanel from './repository-panel';
-import RepositoryReport from './repository-report';
-import SecurityCenter from './security-center';
-import SecurityDetails from './security-details';
-import {useEffect,useState,useCallback,useRef} from 'react';
-import {ShieldCheck,LayoutDashboard,FolderKanban,FileSearch,Network,Settings,ArrowUpLeft,Plus,Search,ChevronLeft,ChevronDown,ArrowLeft,Globe,Check,Activity,Code2,Accessibility,ScanLine,Command,ExternalLink,X,Copy,Download,Play,RefreshCw,AlertTriangle,Info,LogOut,LoaderCircle,Terminal,Link2,GitBranch,CheckCircle2,Clock,Trash2,Filter,Layers,Shield,FileCode2} from 'lucide-react';
-import type {Finding,Project,Scan,Severity,Category,RepositoryLink} from '@/lib/types';
-import Modal from './modal';
-import {api,ApiError} from '../lib/client-api';
-import {previousComparable} from '@/lib/comparison';
-import ScoreDashboard from './score-dashboard';
-import CheckLedger from './check-ledger';
-import ThemeToggle from './theme-toggle';
-import ScanActivity from './scan-activity';
-import CrawlSummary from './crawl-summary';
-import ScanOutputs,{downloadText} from './scan-outputs';
-import {remediationPrompt,markdownReport} from '../lib/prompts';
-import {selectedScan as chooseScan} from '../lib/scan-selection';
-export type State={user:{id:string;email:string};projects:Project[];repositories?:RepositoryLink[];apiConfigs?:ApiConfigInfo[];scans:Scan[];workerOnline:boolean;worker?:{online:boolean;compatible:boolean;version:string|null;mode:string;detail:string};ai:{provider:string;model:string;vision:boolean;patch:boolean}};
-type Tab='activity'|'overview'|'projects'|'reports'|'services'|'repositories'|'settings';
-const cats:Record<Category,string>={web_transport:'تحصين الويب والنقل',attack_surface:'سطح الهجوم والانكشاف',secrets:'تسريب الأسرار والمفاتيح',code_auth_db:'أمان الكود والمصادقة',dependencies:'ثغرات المكتبات'};
-const severity:Record<Severity,string>={critical:'حرجة',high:'عالية',medium:'متوسطة',low:'منخفضة',info:'معلومة'};
-const statusLabels:Record<string,string>={queued:'في الانتظار',running:'جارٍ الفحص',completed:'مكتمل',partial:'نتيجة جزئية',failed:'تعذر الفحص',cancelled:'ملغي'};
-const date=(n:number)=>new Intl.DateTimeFormat('ar',{month:'short',day:'numeric',hour:'2-digit',minute:'2-digit'}).format(n);
 
-function Brand(){return <div className="brand"><span className="brand-icon"><ScanLine size={25}/></span><div><b dir="ltr">aegis<span>audit</span></b><small>من الفحص إلى الإصلاح</small></div><span className="beta">BETA</span></div>;}
-function Badge({level}:{level:Severity}){return <span className={'badge '+level}><i/>{severity[level]}</span>;}
-export default function Workspace({preview=false,initial=null}:{preview?:boolean;initial?:State|null}){
- const [state,setState]=useState<State|null>(initial),[loading,setLoading]=useState(!preview),[auth,setAuth]=useState<'login'|'register'>('register'),[tab,setTab]=useState<Tab>('overview');
- const [reportView,setReportView]=useState<'summary'|'issues'|'security'|'checks'|'outputs'>('summary'),[outputMode,setOutputMode]=useState<'report'|'prompt'>('report');
- const [error,setError]=useState(''),[notice,setNotice]=useState(''),[busy,setBusy]=useState(''),[email,setEmail]=useState(''),[password,setPassword]=useState('');
- const [scanId,setScanId]=useState(''),[selectedProject,setSelectedProject]=useState('all'),[category,setCategory]=useState('all'),[risk,setRisk]=useState('all'),[query,setQuery]=useState('');
- const [newProject,setNewProject]=useState(false),[name,setName]=useState(''),[url,setUrl]=useState(''),[verify,setVerify]=useState<Project|null>(null);
- const [dependencyAudit,setDependencyAudit]=useState(false),[runtimeSecurity,setRuntimeSecurity]=useState(false),[apiTests,setApiTests]=useState(false);
- const [scanKind,setScanKind]=useState<'url'|'repository'>('url');
- const [crawlMode,setCrawlMode]=useState<'full'|'quick'>('full'),[crawlLimit,setCrawlLimit]=useState('');
- const [newScan,setNewScan]=useState(false),[scanProject,setScanProject]=useState(''),[authorized,setAuthorized]=useState(false);
- const previousView=useRef(reportView);
- useEffect(()=>{window.scrollTo({top:0});},[tab]);
- useEffect(()=>{if(previousView.current!==reportView)document.querySelector('.result-navigation')?.scrollIntoView({block:'start',behavior:'smooth'});previousView.current=reportView;},[reportView]);
- const [detail,setDetail]=useState<Finding|null>(null),[prompt,setPrompt]=useState(''),[analysis,setAnalysis]=useState(''),[compare,setCompare]=useState(false);
- const refresh=useCallback(async()=>{if(preview)return;try{setState(await api('state'));}catch(e){if(e instanceof ApiError&&e.status===401)setState(null);else setError(e instanceof Error?e.message:'تعذر تحديث الحالة؛ أعد المحاولة');}finally{setLoading(false);}},[preview]);
- useEffect(()=>{void refresh();},[refresh]);
- useEffect(()=>{if(!state||preview)return;const timer=setInterval(()=>{void refresh();},4000);return ()=>clearInterval(timer);},[state?.user.id,refresh,preview]);
- useEffect(()=>{const key=(e:KeyboardEvent)=>{if(e.key==='Escape'){setDetail(null);setVerify(null);setNewProject(false);setNewScan(false);}};window.addEventListener('keydown',key);return ()=>window.removeEventListener('keydown',key);},[]);
- async function action(key:string,fn:()=>Promise<void>){if(preview){setError('هذا عرض توضيحي للقراءة فقط. افتح الصفحة الرئيسية وسجل حسابًا لتفعيل الإجراءات.');return;}if(busy)return;setBusy(key);setError('');try{await fn();}catch(e){setError(e instanceof Error?e.message:'تعذر تنفيذ العملية');}finally{setBusy('');}}
- async function submitAuth(e:React.FormEvent){e.preventDefault();await action('auth',async()=>{await api('auth/'+auth,'POST',{email,password});setPassword('');await refresh();});}
- async function demo(){await action('demo',async()=>{const data=await api('demo','POST',{});await refresh();setScanId(data.scan.id);setTab('overview');setNotice('تقرير توضيحي من بيانات اصطناعية. لم يتم الاتصال بموقع خارجي.');});}
- function openFinding(f:Finding){setDetail(f);setPrompt('');setAnalysis('');}
- const scans=(state?.scans??[]).filter(s=>selectedProject==='all'||s.project_id===selectedProject);
- const scan=chooseScan(state?.scans??[],selectedProject,scanId,tab==='activity');const result=scan?.result;
- const allFindings=[...(result?.findings??[])].sort((a,b)=>['critical','high','medium','low','info'].indexOf(a.severity)-['critical','high','medium','low','info'].indexOf(b.severity));
- const findings=allFindings.filter(f=>(category==='all'||f.category===category)&&(risk==='all'||f.severity===risk)&&(!query||[f.title,f.evidence,f.url].join(' ').toLowerCase().includes(query.toLowerCase())));
- const active=state?.scans.find(s=>['queued','running'].includes(s.status));
- const previous=previousComparable(scans,scan);
- const projectName=(id:string)=>state?.projects.find(p=>p.id===id)?.name??'مشروع';
- const isNew=(f:Finding)=>previous?!previous.result?.findings.some(p=>p.id===f.id):false;
- function openNewScan(p?:Project){setDependencyAudit(false);setRuntimeSecurity(false);setApiTests(false);setScanKind('url');setCrawlMode('full');setCrawlLimit('');setScanProject(p?.id??state?.projects[0]?.id??'');setAuthorized(false);setNewScan(true);}
- async function exportScan(){if(!scan)return;if(preview){downloadText(markdownReport(scan),`aegis-demo-report.md`);return;}await action('export',async()=>{const {markdown}=await api(`scans/${scan.id}/export`);const link=document.createElement('a');link.href=URL.createObjectURL(new Blob([markdown],{type:'text/markdown;charset=utf-8'}));link.download=`aegis-report-${scan.id.slice(0,8)}.md`;link.click();URL.revokeObjectURL(link.href);});}
- async function copy(text:string){try{await navigator.clipboard.writeText(text);setNotice('تم النسخ إلى الحافظة.');}catch{setNotice('تعذر النسخ تلقائيًا؛ حدد النص وانسخه يدويًا.');}}
- if(loading)return <div className="loading-screen"><Brand/><LoaderCircle className="spin"/><p>نجهز مساحة عملك…</p></div>;
- if(!state)return <main className="auth-shell"><div className="auth-theme"><ThemeToggle/></div><section className="auth-story"><Brand/><div><span className="eyebrow light">BUILD WITH CONFIDENCE</span><h1>افهم مشروعك.<br/>أصلح بثقة.</h1><p>من أخطاء الصفحة إلى الأدلة وبرومبتات الإصلاح.<br/>مساحة واحدة لفحص ما تبنيه.</p><div className="code-window"><div><i/><i/><i/><span>audit.report</span></div><pre><span>01</span> collect evidence<br/><span>02</span> understand the issue<br/><span>03</span> generate a fix prompt<br/><span className="code-green">✓</span> build something better</pre><ShieldCheck className="code-shield" size={70}/></div><div className="auth-pills"><span><Shield size={16}/> أدلة واضحة</span><span><Code2 size={16}/> للمبرمجين</span><span><Globe size={16}/> بدون اشتراكات</span></div></div><small>AEGIS AUDIT · EXPERIMENTAL RELEASE 0.12</small></section><section className="auth-panel" aria-label="الدخول وإنشاء الحساب"><div className="auth-form"><span className="tiny-badge">نسخة تجريبية للمبرمجين</span><h2>{auth==='register'?'ابدأ بمشروع أفضل.':'أهلًا برجعتك.'}</h2><p>أنشئ مساحة خاصة لمشاريعك وتقارير الفحص.</p><div className="auth-switch"><button className={auth==='register'?'selected':''} onClick={()=>setAuth('register')}>حساب جديد</button><button className={auth==='login'?'selected':''} onClick={()=>setAuth('login')}>تسجيل الدخول</button></div><form onSubmit={submitAuth}><label>البريد الإلكتروني<input dir="ltr" type="email" required autoComplete="email" placeholder="you@company.com" value={email} onChange={e=>setEmail(e.target.value)}/></label><label>كلمة المرور<input dir="ltr" type="password" required minLength={12} maxLength={200} autoComplete={auth==='register'?'new-password':'current-password'} placeholder="12 حرفًا على الأقل" value={password} onChange={e=>setPassword(e.target.value)}/></label>{error&&<div className="alert error" role="alert">{error}</div>}<button disabled={!!busy} className="primary wide" type="submit">{busy?<LoaderCircle className="spin" size={18}/>:<ArrowLeft size={18}/>} {auth==='register'?'إنشاء مساحة العمل':'دخول إلى مساحة العمل'}</button></form><a className="preview-link" href="/demo">عرض تقرير توضيحي بدون حساب <ArrowUpLeft size={15}/></a><p className="auth-note"><ShieldCheck size={16}/> بيانات كل حساب منفصلة. لا نعدل موقعك تلقائيًا.</p></div></section></main>;
- return <div className="app-shell">
-  <aside className="sidebar"><Brand/><div className="workspace-switch"><span className="workspace-avatar">{state.user.email[0].toUpperCase()}</span><div><b>مساحة عملي</b><small>Developer workspace</small></div><ChevronDown size={15}/></div><span className="nav-label">مساحة العمل</span><nav aria-label="القائمة الرئيسية">{([{id:'projects',label:'المشاريع',icon:FolderKanban},{id:'activity',label:'مركز الفحص',icon:Activity},{id:'overview',label:'نتائج الفحص',icon:LayoutDashboard},{id:'reports',label:'سجل التقارير',icon:FileSearch},{id:'services',label:'الخدمات و API',icon:Network},{id:'repositories',label:'GitHub وAPI',icon:GitBranch}] as const).map(n=><button key={n.id} onClick={()=>setTab(n.id)} className={tab===n.id?'active':''}><n.icon size={19}/>{n.label}{n.id==='projects'&&<span className="nav-count">{state.projects.length}</span>}{n.id==='reports'&&state.scans.length>0&&<span className="nav-count">{state.scans.length}</span>}</button>)}</nav><span className="nav-label second-label">التفضيلات</span><nav><button onClick={()=>setTab('settings')} className={tab==='settings'?'active':''}><Settings size={19}/>الإعدادات والتكاملات</button></nav><div className="sidebar-bottom"><div className="beta-card"><Layers size={24}/><b>نبني الجودة، خطوة بخطوة.</b><p>فحوص مدعومة بأدلة.<br/>كل قدرة بحالتها الحقيقية.</p><button onClick={()=>setTab('settings')}>استكشف التغطية <ArrowUpLeft size={15}/></button></div><button className="user-row" title="تسجيل الخروج" onClick={()=>action('logout',async()=>{await api('auth/logout','POST',{});await refresh();})}><span className="user-avatar">{state.user.email[0].toUpperCase()}</span><span><b>حساب المبرمج</b><small dir="ltr">{state.user.email}</small></span><LogOut size={16}/></button></div></aside>
-  <div className="main-shell"><header className="topbar"><div className="breadcrumb">مساحة العمل <ChevronLeft size={13}/> <b>{{repositories:'GitHub وAPI',activity:'مركز الفحص',overview:'نتائج الفحص',projects:'المشاريع',reports:'تقارير الفحص',services:'الخدمات و API',settings:'الإعدادات والتكاملات'}[tab]}</b></div><div className="top-actions"><ThemeToggle/><span className={'worker '+(state.workerOnline?'online':'')}><i/>{preview?'عرض توضيحي':state.workerOnline?('محرك الرابط • '+(state.worker?.mode==='browser'?'Chromium + axe':'HTTP')):'المحرك غير متصل'}</span><span className="keycap"><Command size={12}/> BETA 0.12</span>{preview&&<a className="text-button" href="/">إنشاء حساب</a>}</div></header>
-  <main className="content"><div className="page-heading"><div><span className="eyebrow">YOUR NEXT BETTER BUILD</span><h1>{{repositories:'كودك، تحت المراجعة.',activity:'فحصك، خطوة بخطوة.',overview:'نتائج يمكنك العمل عليها.',projects:'مشاريعك، في مكان واحد.',reports:'كل فحص، بأدلته.',services:'خلف الواجهة، اتصالات واضحة.',settings:'أدواتك. حدودك. إعداداتك.'}[tab]}</h1><p>{{repositories:'اربط مستودعًا محددًا ثم افحص كوده وفرعه دون تشغيله.',activity:'شاهد ما يفعله المحرك الآن، وما اكتمل وما تعذّر.',overview:'اقرأ الملخص، راجع المشكلات، ثم جهّز التقرير أو برومبت الإصلاح.',projects:'أضف رابط مشروعك وابدأ بفحص ما هو متاح فعلًا.',reports:'راجع النتائج والتغطية وقارن ما تغير بين الفحوص.',services:'مصادر خارجية وطلبات شبكة مرصودة خلال فتح الموقع.',settings:'تفاصيل الإصدار الحالي والتكاملات التي يجري العمل عليها.'}[tab]}</p></div><div className="heading-actions"><button className="secondary" onClick={()=>setNewProject(true)}><Plus size={17}/> إضافة مشروع</button><button className="primary" onClick={()=>state.projects.length?openNewScan():setNewProject(true)}><ScanLine size={18}/> فحص جديد</button></div></div>
-  {error&&<div className="alert error" role="alert"><AlertTriangle size={18}/><span>{error}</span><button aria-label="إغلاق الخطأ" onClick={()=>setError('')}><X size={16}/></button></div>}
-  {notice&&<div className="alert success" role="status"><Check size={17}/><span>{notice}</span><button aria-label="إغلاق الإشعار" onClick={()=>setNotice('')}><X size={16}/></button></div>}
-  {!preview&&(tab==='activity'||tab==='settings')&&<div className={'engine-diagnostic '+(state.workerOnline?'ready':'offline')}><ShieldCheck size={18}/><div><b>{state.workerOnline?(state.worker?.mode==='browser'?'محرك المتصفح جاهز: تشغيل JavaScript وفحوص axe':'الفحص HTTP جاهز؛ المتصفح غير متاح'):'عامل الفحص الحديث غير متصل'}</b><p>{state.workerOnline?state.worker?.detail:'شغّل npm run dev من مجلد النسخة 0.8. لا تشغّل العامل القديم؛ مهام هذه النسخة معزولة عنه.'}</p></div></div>}
-  <nav className="workflow-nav" aria-label="خطوات العمل"><button onClick={()=>setTab('projects')} className={tab==='projects'?'current':''}><span>01</span> المشاريع</button><ChevronLeft size={14}/><button onClick={()=>setTab('activity')} className={tab==='activity'?'current':''}><span>02</span> متابعة الفحص</button><ChevronLeft size={14}/><button onClick={()=>{setTab('overview');setReportView('summary');}} className={tab==='overview'&&reportView!=='outputs'?'current':''}><span>03</span> النتائج</button><ChevronLeft size={14}/><button onClick={()=>{setTab('overview');setReportView('outputs');setOutputMode('report');}} className={tab==='overview'&&reportView==='outputs'?'current':''}><span>04</span> التقرير والإصلاح</button></nav>
-  {active&&tab!=='activity'&&<div className="active-job"><LoaderCircle className="spin" size={20}/><div><b>{projectName(active.project_id)} — فحص نشط</b><p>{active.stage}</p></div><button className="secondary" onClick={()=>setTab('activity')}>متابعة الفحص <ArrowUpLeft size={15}/></button></div>}
-  {tab==='activity'&&<><div className="section-line"><h2>الفحص المحدد</h2><select aria-label="الفحص للمتابعة" value={(active??scan)?.id??''} onChange={e=>setScanId(e.target.value)} disabled={!!active}>{state.scans.map(s=><option key={s.id} value={s.id}>{projectName(s.project_id)} · {s.kind==='repository'?'تحليل مستودع':'فحص رابط'} · {date(s.created_at)} · {statusLabels[s.status]}</option>)}</select></div>{(active??scan)?.is_demo===1&&<div className="demo-note">أحداث توضيحية من عينة اصطناعية، وليست متابعة لفحص حي.</div>}<ScanActivity scan={active??scan} workerOnline={state.workerOnline} onResults={()=>{const target=active??scan;if(target)setScanId(target.id);setSelectedProject('all');setTab('overview');setReportView('summary');}} onCancel={()=>{const target=active??scan;if(target)void action('cancel',async()=>{await api(`scans/${target.id}/cancel`,'POST',{});await refresh();});}}/></>}
-  {tab==='reports'&&<section className="history-card"><header><div><h2>تقارير محفوظة</h2><p>اختر فحصًا لمراجعة نتائجه أو إنشاء تقرير وبرومبت إصلاح منه.</p></div><span>{state.scans.length} فحص</span></header>{state.scans.length?<div className="table-scroll"><table><thead><tr><th>المشروع / التاريخ</th><th>الحالة</th><th>الصفحات</th><th>المشكلات</th><th>الإجراء</th></tr></thead><tbody>{state.scans.map(s=><tr key={s.id}><td><b>{projectName(s.project_id)}</b><small>{date(s.created_at)}{s.is_demo?' · توضيحي':''}</small></td><td>{statusLabels[s.status]}</td><td>{s.result?.pages.length??'—'}</td><td>{s.result?.findings.length??'—'}</td><td><button className="text-button" onClick={()=>{setSelectedProject('all');setScanId(s.id);setTab('overview');setReportView('summary');}}>فتح النتائج <ArrowUpLeft size={15}/></button></td></tr>)}</tbody></table></div>:<div className="activity-empty">لا توجد تقارير بعد. ابدأ بفحص مشروعك.</div>}</section>}
-  {tab==='overview'&&state.scans.length===0&&<section className="start-panel"><div><span className="tiny-badge">MEASUREMENT FIRST</span><h2>أول تقرير، بأرقام يمكنك مراجعتها.</h2><p>درجات SEO وGEO والأمان والمزيد، مع القواعد التي احتسبت منها كل نسبة.</p></div><button className="secondary" onClick={demo} disabled={!!busy}>استكشف تقريرًا توضيحيًا <ArrowUpLeft size={17}/></button></section>}
-  {tab==='repositories'&&<div className='repository-grid'>{state.projects.map(p=><div key={p.id}><RepositoryPanel key={p.id+((state.repositories??[]).find(r=>r.project_id===p.id)?.id??'')} projectId={p.id} projectName={p.name} link={(state.repositories??[]).find(r=>r.project_id===p.id)} preview={preview} onChanged={refresh} onScan={()=>{openNewScan(p);setScanKind('repository');}}/><ApiTestPanel project={p} config={state.apiConfigs?.find(c=>c.projectId===p.id)} preview={preview} onChanged={refresh}/></div>)}{!state.projects.length&&<div className='notice-box'>أضف مشروعًا أولًا، ثم اربط مستودعه هنا.</div>}</div>}
-  {tab==='projects'&&<section className="project-grid">{state.projects.map(p=><article className="project-card" key={p.id}><div className="project-top"><span className="project-icon"><Globe size={24}/></span><span className={'status '+(p.verified_until>Date.now()?'complete':'pending')}>{p.verified_until>Date.now()?'النطاق موثّق':'بانتظار التحقق'}</span></div><h2>{p.name}</h2><p className="project-url" dir="ltr">{p.url}</p><div className="project-meta"><span><FileSearch size={15}/>{state.scans.filter(s=>s.project_id===p.id).length} فحوص</span><small>{date(p.created_at)}</small></div><div className="project-actions"><button className="secondary" onClick={()=>setTab('repositories')}><GitBranch size={15}/> ربط GitHub</button><button className="secondary" onClick={()=>p.verified_until>Date.now()?openNewScan(p):setVerify(p)}>{p.verified_until>Date.now()?<Play size={15}/>:<ShieldCheck size={15}/>} {p.verified_until>Date.now()?'ابدأ الفحص':'إثبات الملكية'}</button><button className="icon-button danger-text" aria-label={`حذف ${p.name}`} onClick={()=>{if(confirm('سيحذف المشروع وتقاريره نهائيًا. هل تريد المتابعة؟'))void action('delete',async()=>{await api('projects/'+p.id,'DELETE',{});await refresh();});}}><Trash2 size={17}/></button></div></article>)}<button className="add-project-card" onClick={()=>setNewProject(true)}><span><Plus size={26}/></span><b>مشروعك القادم يبدأ هنا</b><small>أضف رابط الموقع إلى مساحة العمل</small></button></section>}
-  {tab==='overview'&&<>
-    <div className="section-line report-heading"><h2>{tab==='overview'?'آخر نتائج الفحص':'سجل الفحوص'} <span>SCAN INTELLIGENCE</span></h2><div className="selectors"><select aria-label="المشروع" value={selectedProject} onChange={e=>{setSelectedProject(e.target.value);setScanId('');setReportView('summary');}}><option value="all">كل المشاريع</option>{state.projects.map(p=><option key={p.id} value={p.id}>{p.name}</option>)}</select>{scans.length>0&&<select aria-label="التقرير" value={scan?.id??''} onChange={e=>{setScanId(e.target.value);setCompare(false);setReportView('summary');}}>{scans.map(s=><option key={s.id} value={s.id}>{projectName(s.project_id)} · {s.kind==='repository'?'تحليل مستودع':'فحص رابط'} · {date(s.created_at)}{s.is_demo?' · مثال':''}</option>)}</select>}</div></div>
-    {!scan?<section className="empty-state"><div className="empty-icon"><ScanLine size={34}/></div><h2>أول فحص يصنع الفرق.</h2><p>أضف مشروعك وأثبت ملكية النطاق، أو استكشف تقريرًا توضيحيًا<br/>لتتعرف على الأدلة والبرومبتات قبل البدء.</p><div><button className="primary" onClick={()=>setNewProject(true)}><Plus size={17}/> أضف أول مشروع</button><button className="secondary" disabled={!!busy} onClick={demo}>جرّب تقريرًا توضيحيًا <ArrowUpLeft size={16}/></button></div><span className="empty-note"><ShieldCheck size={14}/> لا نجري أي فحص حي دون نطاق مخول</span></section>:<>
-    {scan.is_demo===1&&<div className="demo-note"><Info size={16}/><span>تقرير توضيحي • مصادر اصطناعية، وليس فحصًا حيًا للموقع المعروض.</span></div>}
-    <section className="selected-scan"><div><span className="section-kicker">الفحص المحدد</span><h2>{projectName(scan.project_id)}</h2><p dir="ltr">{result?.scope??state.projects.find(p=>p.id===scan.project_id)?.url}</p><small>{date(scan.created_at)} · {statusLabels[scan.status]} · {result?.repository?`${result.repository.analyzed} ملفات`: `${result?.pages.length??0} صفحات`}</small></div><div className="selected-actions"><button className="secondary" disabled={!result||!['completed','partial'].includes(scan.status)} onClick={()=>{setReportView('outputs');setOutputMode('report');}}><FileSearch size={17}/> تقرير الفحص</button><button className="primary" disabled={!result||!['completed','partial'].includes(scan.status)} onClick={()=>{setReportView('outputs');setOutputMode('prompt');}}><FileCode2 size={17}/> برومبت الإصلاح</button></div></section>
-    <nav className="result-navigation" aria-label="أقسام النتائج">{([{id:'summary',label:'الملخص والدرجات'},{id:'issues',label:`المشكلات (${allFindings.length})`},{id:'security',label:'تحليل الأمان'},{id:'checks',label:'سجل القواعد والأدلة'},{id:'outputs',label:'التقرير والإصلاح'}] as const).map(v=><button aria-current={reportView===v.id?'page':undefined} className={reportView===v.id?'selected':''} key={v.id} onClick={()=>setReportView(v.id)}>{v.label}</button>)}</nav>
-    {reportView==='summary'&&<><RepositoryReport key={scan.id} result={result}/>
-    <ScoreDashboard result={result} selectedCategory={category} onCategory={c=>{setCategory(category===c?'all':c);setRisk('all');setReportView('issues');}} onRescan={()=>{const p=state.projects.find(p=>p.id===scan.project_id);if(p){if(p.verified_until>Date.now())openNewScan(p);else setVerify(p);}}}/>
-    <CrawlSummary result={result}/><div className="next-action"><div><h3>ابدأ بما يحتاج إصلاحًا.</h3><p>افتح المشكلات لمراجعة الأدلة والخطورة، أو جهّز برومبتًا يجمع خطوات الإصلاح.</p></div><button className="primary" onClick={()=>setReportView('issues')}>مراجعة {allFindings.length} ملاحظة <ArrowUpLeft size={16}/></button></div></>}
-    {reportView==='issues'&&<><div className="section-line"><h2>المشكلات وأولويات الإصلاح <span>PRIORITIZED FINDINGS</span></h2><button className="text-button" onClick={()=>{setCategory('all');setRisk('all');setQuery('');}}>عرض كل المشكلات</button></div>
-    <section className="report-layout"><div className="findings-card"><div className="card-header"><div><span className="project-letter">{projectName(scan.project_id)[0]}</span><div><h3>{projectName(scan.project_id)}</h3><span className="ltr muted small">{result?.scope??'بانتظار جمع الصفحات'}</span></div></div><span className={'status '+(scan.status==='completed'?'complete':scan.status==='failed'?'failed':'pending')}><i/>{statusLabels[scan.status]}</span></div><div className="report-toolbar"><div className="search-field"><Search size={16}/><input placeholder="ابحث في المشكلات…" aria-label="بحث المشكلات" value={query} onChange={e=>setQuery(e.target.value)}/></div><select aria-label="الخطورة" value={risk} onChange={e=>setRisk(e.target.value)}><option value="all">كل الخطورات</option>{Object.entries(severity).map(([k,v])=><option key={k} value={k}>{v}</option>)}</select><button className="icon-button" aria-label="تصدير التقرير" title="تصدير Markdown" disabled={!!busy||!result} onClick={exportScan}><Download size={17}/></button></div><div className="category-tabs"><button className={category==='all'?'selected':''} onClick={()=>setCategory('all')}>الكل <span>{allFindings.length}</span></button>{Object.entries(cats).filter(([k])=>allFindings.some(f=>f.category===k)).map(([k,v])=><button key={k} className={category===k?'selected':''} onClick={()=>setCategory(k)}>{v}</button>)}</div>
-    {findings.length?<div className="findings-list">{findings.map(f=><button className="finding-row" key={f.id} onClick={()=>openFinding(f)}><span className={'finding-symbol '+f.severity}>{['web_transport','secrets','attack_surface'].includes(f.category)?<Shield size={19}/>:<FileCode2 size={19}/>}</span><span className="finding-copy"><b>{f.title}{compare&&isNew(f)&&<em>جديد</em>}</b><small><span>{cats[f.category]}</span><span>•</span><span dir="ltr">{f.file?`${f.file}${f.line?':'+f.line:''}`:new URL(f.url).pathname}</span></small></span><Badge level={f.severity}/><ChevronLeft size={16} className="muted"/></button>)}</div>:<div className="small-empty">{['running','queued'].includes(scan.status)?'ستظهر النتائج فور جمع الأدلة.':'لا توجد نتائج مطابقة. لا يعني ذلك سلامة الأجزاء التي لم تفحص.'}</div>}
-    <div className="table-footer"><span>{findings.length} ملاحظة من {allFindings.length}</span><button onClick={()=>setCompare(!compare)} disabled={!previous} title={!previous?'تحتاج تقريرًا سابقًا لنفس المشروع':''}>مقارنة بالفحص السابق <Layers size={14}/></button></div>
-    </div><aside className="coverage-card"><div className="card-heading"><h3>نطاق القياس</h3><ShieldCheck size={18}/></div><p>الدرجات محسوبة من هذه العينة والقواعد المتاحة.</p><div className="coverage-summary"><span>{result?.repository?.analyzed??result?.pages.length??0}</span><div><b>{result?.repository?'ملفات فُحصت':'صفحات جُمعت'}</b><small>{result?.repository?'مصادر نصية ضمن commit ثابت':'HTML + مصادر عامة محدودة'}</small></div></div><div className="coverage-list">{(result?.coverage??[]).map(c=><div key={c.id}><div><span>{c.label}</span><span className={c.status==='partial'?'covered':'not-covered'}>{c.status==='partial'?'جزئي':'لم يُفحص'}</span></div><details><summary>تفاصيل النطاق</summary><p>{c.detail}</p></details></div>)}</div><div className="coverage-footnote"><Info size={15}/><span>غياب مشكلة لا يثبت غيابها. راجع نطاق الجمع والمحرك.</span></div></aside></section>
-    </>}
-    {reportView==='security'&&<SecurityCenter result={result} onFinding={openFinding} onPrompt={()=>{setOutputMode('prompt');setReportView('outputs');}}/>}
-    {reportView==='checks'&&(result?.checks?<CheckLedger checks={result.checks} category='all'/>:<div className='activity-empty'>لم يسجّل هذا الفحص قواعد بعد.</div>)}
-    {reportView==='outputs'&&<ScanOutputs key={scan.id} scan={scan} projectName={projectName(scan.project_id)} preview={preview} mode={outputMode} onMode={setOutputMode} initialCategory="all"/>}
+// 1. Imports
+import React, { useCallback, useEffect, useState } from 'react';
+import {
+  ArrowUpLeft,
+  ArrowUpRight,
+  Code2,
+  GitBranch,
+  Info,
+  LoaderCircle,
+  Network,
+  Plus,
+  ScanLine,
+  Shield,
+  ShieldCheck,
+} from 'lucide-react';
+import ApiTestPanel from '@/components/api-test-panel';
+import AuthScreen from '@/components/auth/AuthScreen';
+import AppShell, { BrandLogo } from '@/components/layout/AppShell';
+import Modal from '@/components/modal';
+import ProjectsView from '@/components/projects/ProjectsView';
+import VerifyDomainModal from '@/components/projects/VerifyDomainModal';
+import RepositoryPanel from '@/components/repository-panel';
+import NewScanModal, { type NewScanPayload } from '@/components/scans/NewScanModal';
+import ScanProgressView from '@/components/scans/ScanProgressView';
+import FindingDetailModal from '@/components/security/FindingDetailModal';
+import SecurityDashboard from '@/components/security/SecurityDashboard';
+import type { ApiConfigInfo } from '@/lib/api-tests';
+import {
+  api,
+  ApiError,
+  exportScanMarkdown,
+  generateScanPrompt,
+  getScanStatus,
+  restoreFinding,
+  suppressFinding,
+} from '@/lib/client-api';
+import { previousComparable } from '@/lib/comparison';
+import { triggerFileDownload } from '@/lib/exporters';
+import { I18nProvider, useI18n, type AppTab } from '@/lib/i18n';
+import { markdownReport } from '@/lib/prompts';
+import { selectedScan as chooseScan } from '@/lib/scan-selection';
+import type { Finding, Project, RepositoryLink, Scan } from '@/lib/types';
 
-    {compare&&previous&&<section className="comparison card"><div><h3>مقارنة الظهور</h3><p>المقارنة نصية لنفس معرف المشكلة؛ ليست إثباتًا لإصلاح أو تكافؤ التغطية.</p></div><div className="comparison-values"><span><b>{allFindings.filter(isNew).length}</b> ظهر حديثًا</span><span><b>{allFindings.filter(f=>!isNew(f)).length}</b> مستمر</span><span><b>{previous.result!.findings.filter(p=>!allFindings.some(f=>f.id===p.id)).length}</b> لم يُرصد مجددًا — يحتاج تحققًا</span></div></section>}
-    {result&&<div className="engine-strip"><span><Terminal size={14}/> {result.engine}</span><span><Clock size={14}/> {date(scan.updated_at)}</span><span>{result.errors.length} تنبيه تغطية</span><details><summary>تفاصيل الجمع</summary>{result.errors.map((e,i)=><p key={i}>{e}</p>)}{result.pages.map(p=><p key={p.url} dir="ltr">{p.status} · {p.url} · {p.bytes} bytes{p.elapsedMs?' · '+p.elapsedMs+'ms HTTP':''}</p>)}</details></div>}
-    </>}
-  </>}
-  {tab==='services'&&<><section className='selected-scan'><div><span className='section-kicker'>الخدمات في الفحص المحدد</span><h2>{scan?projectName(scan.project_id):'لم يُحدد تقرير'}</h2><p>{scan?date(scan.created_at):'ابدأ فحصًا أولًا.'}</p></div><button className='secondary' onClick={()=>setTab('overview')}>اختيار تقرير آخر <ArrowUpLeft size={16}/></button></section><div className="alert info"><Info size={18}/><span>نميز بين مراجع الكود وطلبات الشبكة التي حاول المتصفح تنفيذها. لا تُنفذ هجمات أو اختبارات API إضافية على الخدمة المكتشفة.</span></div>{result?.services.length?<div className="services-grid">{result.services.map(s=><article key={s.origin} className="service-card"><span className="service-icon"><Network size={25}/></span><div><h3>{s.type}</h3><p dir="ltr">{s.origin}</p></div><span className="status pending">{s.status==='observed_request'?'طلب شبكة مرصود':s.status==='blocked_request'?'طلب محظور':'مرجع في المصدر'}</span><div className="service-details"><small>مصدر الاكتشاف</small><code>{s.source}</code><small>مسارات وردت في المصدر</small>{s.paths.map(p=><code key={p}>{p}</code>)}<p><Shield size={14}/> يتطلب فحص الصلاحيات تفويضًا وحسابات اختبار في المرحلة التالية.</p></div></article>)}</div>:<section className="empty-state"><Network size={38}/><h2>الخدمات تظهر مع الأدلة.</h2><p>اختر تقريرًا يحتوي على مراجع خدمات خارجية من نظرة عامة،<br/>أو جرّب التقرير التوضيحي لرؤية مثال Supabase.</p><button className="secondary" onClick={demo}>عرض المثال</button></section>}</>}
-  {tab==='settings'&&<div className="settings-grid"><section className="card settings-card"><span className="setting-icon"><Code2 size={23}/></span><span className="tiny-badge">SERVER-SIDE ONLY</span><h2>نموذجك، ضمن سير عملك.</h2><p>موصل Ollama جاهز في الكود. إعدادات الاتصال تحفظ على الخادم ولا ترسل للمتصفح.</p><dl><div><dt>المزود</dt><dd>Ollama</dd></div><div><dt>النموذج</dt><dd dir="ltr">{state.ai.model}</dd></div><div><dt>القدرة الحالية</dt><dd>شرح نصّي للأدلة واقتراح الإصلاح</dd></div><div><dt>المهلة / التزامن المحلي</dt><dd>90 ثانية / طلب واحد</dd></div><div><dt>نوع مدخلات Ollama</dt><dd>نصوص فقط — دون صور أو لقطات شاشة</dd></div></dl><div className="notice-box">المحرك يفحص HTML وDOM وقياسات المتصفح ويحسب الدرجات. يشرح Ollama الأدلة النصية فقط؛ لا يستقبل صورًا ولا يقيّم التصميم بصريًا. لا يعني إعداد الموصل اختبار اتصاله أو دقة نموذجه.</div></section><section className="card settings-card"><span className="setting-icon"><GitBranch size={23}/></span><h2>التحليل المعمق</h2><p>ربط GitHub والتحليل الثابت متاحان الآن من قسم المستودعات. الميزات التالية مخططة.</p>{[{title:'اقتراح patch وفتح Pull Request',sub:'فروق كود معزولة وتحقيق قبل المراجعة'},{title:'Supabase و API نشط',sub:'أدوار اختبار وسياسات RLS وبيئة staging'},{title:'Lighthouse وبيانات أداء ميدانية',sub:'المتصفح وaxe وLCP/CLS المختبريان متاحان عند جاهزية Chromium؛ Lighthouse وINP الميداني غير متاحين'}].map(x=><div key={x.title} className="roadmap-item"><span><b>{x.title}</b><small>{x.sub}</small></span><span className="planned">مخطط</span></div>)}</section><section className="card settings-card full"><h3>تشغيل النسخة التجريبية</h3><div className="run-grid"><div><b>واجهة Next.js</b><code>npm run dev</code></div><div><b>العامل يبدأ تلقائيًا</b><code>npm run dev</code></div><div><b>حدود الجمع الحالية</b><span>زحف موسع للروابط والخرائط، وحدود أمان واضحة؛ GET/HEAD فقط</span></div></div><p className="muted">التخزين SQLite على سيرفر واحد؛ نقل التشغيل لعدة سيرفرات يحتاج قاعدة بيانات وطابورًا موزعين. لا توجد اشتراكات أو دفع.</p></section></div>}
-  <footer className="page-footer"><span>AEGIS AUDIT <b>·</b> BUILT FOR BETTER BUILDS</span><span><ShieldCheck size={13}/> الأدلة أولًا. القرار للمبرمج.</span></footer>
-  </main></div>
-  {newProject&&<Modal error={error} title="أضف مشروعًا جديدًا" subtitle="ابدأ برابط، وحدد نطاقك بوضوح." onClose={()=>setNewProject(false)}><form onSubmit={e=>{e.preventDefault();void action('project',async()=>{const data=await api('projects','POST',{name,url});await refresh();setNewProject(false);setName('');setUrl('');setVerify(data.project);setTab('projects');});}}><label>اسم المشروع<input autoFocus required minLength={2} maxLength={80} value={name} onChange={e=>setName(e.target.value)} placeholder="مثلًا: منصة الأكاديمية"/></label><label>رابط الموقع<input dir="ltr" type="url" required value={url} onChange={e=>setUrl(e.target.value)} placeholder="https://your-project.com"/></label><p className="form-hint">استخدم النطاق النهائي بلا إعادة توجيه إلى نطاق آخر. يلزم إثبات الملكية قبل الفحص الحي.</p><button className="primary wide" disabled={!!busy}><Plus size={17}/> إضافة ومتابعة التحقق</button></form></Modal>}
-  {verify&&<Modal error={error} title="إثبات ملكية الموقع" subtitle={verify.name} onClose={()=>setVerify(null)}><div className="verify-options"><h3><FileCode2 size={18}/> ملف على الموقع</h3><p>أنشئ الملف التالي في موقعك، وضع بداخله الرمز فقط:</p><code dir="ltr">{new URL('/.well-known/aegis-audit.txt',verify.url).href}</code><div className="token-box"><code>{verify.token}</code><button aria-label="نسخ الرمز" onClick={()=>copy(verify.token)}><Copy size={16}/></button></div><button className="primary wide" disabled={!!busy} onClick={()=>action('verify',async()=>{await api(`projects/${verify.id}/verify`,'POST',{method:'file'});setVerify(null);await refresh();setNotice('تم توثيق النطاق لمدة 7 أيام. يمكنك بدء الفحص.');})}><ShieldCheck size={17}/> تحقق من الملف</button><div className="or-divider">أو سجل DNS TXT</div><code dir="ltr">_aegis-audit.{new URL(verify.url).hostname}</code><code dir="ltr">aegis-audit={verify.token}</code><button className="secondary wide" disabled={!!busy} onClick={()=>action('verify',async()=>{await api(`projects/${verify.id}/verify`,'POST',{method:'dns'});setVerify(null);await refresh();setNotice('تم توثيق النطاق عبر DNS.');})}>تحقق من DNS</button></div></Modal>}
-  {newScan&&<Modal error={error} title="جهّز فحصك القادم" subtitle="اختر فحص الموقع أو تحليل الكود" onClose={()=>setNewScan(false)}><form onSubmit={e=>{e.preventDefault();void action('scan',async()=>{const data=await api(`projects/${scanProject}/scan`,'POST',{authorized,kind:scanKind,...(scanKind==='url'?{mode:crawlMode,...(crawlMode==='full'&&crawlLimit?{maxPages:Number(crawlLimit)}:{})}:{dependencyAudit,runtimeSecurity,apiTests})});await refresh();setSelectedProject('all');setScanId(data.scan.id);setNewScan(false);setTab('activity');});}}><label>المشروع<select value={scanProject} onChange={e=>{setScanProject(e.target.value);setAuthorized(false);setRuntimeSecurity(false);setApiTests(false);}} required>{state.projects.map(p=><option key={p.id} value={p.id}>{p.name}</option>)}</select></label><div className="scan-type-picker"><button type="button" className={'mode-card '+(scanKind==='url'?'selected':'')} aria-pressed={scanKind==='url'} onClick={()=>{setScanKind('url');setAuthorized(false);}}><Globe size={23}/><span><b>فحص الرابط</b><small>الموقع المعروض، SEO/GEO والوصول والأمان والأداء المتاح</small></span></button><button type="button" className={'mode-card '+(scanKind==='repository'?'selected':'')} aria-pressed={scanKind==='repository'} onClick={()=>{setScanKind('repository');setAuthorized(false);}}><GitBranch size={23}/><span><b>التحليل العميق للمستودع</b><small>الكود والأسرار وإعدادات الأمان مع الملف والسطر وcommit</small></span></button></div>{scanKind==='url'?<><fieldset className="crawl-mode-picker"><legend>نطاق الزحف</legend><label><input type="radio" name="crawl-mode" checked={crawlMode==='full'} onChange={()=>setCrawlMode('full')}/><span><b>زحف موسع — الافتراضي</b><small>روابط داخلية + خرائط الموقع؛ حتى نهاية الطابور أو حد الأمان.</small></span></label><label><input type="radio" name="crawl-mode" checked={crawlMode==='quick'} onChange={()=>setCrawlMode('quick')}/><span><b>فحص سريع</b><small>عينة محدودة من الصفحات.</small></span></label>{crawlMode==='full'&&<label>حد الصفحات الاختياري<input type="number" min={1} max={10000} step={1} value={crawlLimit} onChange={e=>setCrawlLimit(e.target.value)} placeholder="5000 افتراضيًا"/></label>}</fieldset>{state.projects.find(p=>p.id===scanProject)?.verified_until!<Date.now()&&<div className="notice-box">أكمل إثبات ملكية الموقع من صفحة المشاريع قبل فحص الرابط.</div>}</>:<div className="notice-box">{(state.repositories??[]).find(r=>r.project_id===scanProject)?<><bdi>{(state.repositories??[]).find(r=>r.project_id===scanProject)!.owner}/{(state.repositories??[]).find(r=>r.project_id===scanProject)!.name}</bdi><p>الفرع: <bdi>{(state.repositories??[]).find(r=>r.project_id===scanProject)!.branch}</bdi>. سيُثبت commit عند بدء الفحص. قراءة فقط دون تشغيل الكود. لا يحتاج إثبات نطاق الموقع.</p></>:<><p>اربط مستودعًا بهذا المشروع أولًا.</p><button type="button" className="secondary" onClick={()=>{setNewScan(false);setTab('repositories');}}>الانتقال لربط GitHub</button></>}</div>}{scanKind==='repository'&&<fieldset className="deep-security-options"><legend>محركات الأمان</legend><div className="notice-box"><b>اكتشاف وفحص HTTP للـAPI — تلقائي ومفعّل دائمًا</b><p>يستخرج الأصول والمسارات من ملفات المستودع، ومن مصادر الموقع وطلبات المتصفح عند فحص الرابط. يرسل HEAD وOPTIONS بلا حسابات أو مفاتيح لفحص رؤوس HTTP وCORS، دون قراءة سجلات أو عمليات كتابة. تظهر الطلبات الفعلية والخدمات والأدلة في التقرير.</p></div><label className="checkbox-label"><input type="checkbox" checked={dependencyAudit} onChange={e=>setDependencyAudit(e.target.checked)}/><span><b>فحص ثغرات الاعتماديات OSV</b><small>أوافق على إرسال أسماء وإصدارات الحزم المثبتة إلى api.osv.dev. لا يُرسل المصدر أو توكن GitHub. يحتاج lockfile npm مدعومًا.</small></span></label><label className="checkbox-label"><input type="checkbox" checked={runtimeSecurity} disabled={!(state.projects.find(p=>p.id===scanProject)?.verified_until!>Date.now())} onChange={e=>setRuntimeSecurity(e.target.checked)}/><span><b>فحص أمان التطبيق المنشور</b><small>أفوض جمع استجابة HTTP من رابط المشروع الموثق. لا ينفذ استغلالًا أو اختبار صلاحيات نشطًا.</small></span></label>{state.apiConfigs?.some(c=>c.projectId===scanProject&&c.verifiedUntil>Date.now())&&<label className="checkbox-label"><input type="checkbox" checked={apiTests} disabled={!state.apiConfigs?.some(c=>c.projectId===scanProject&&c.verifiedUntil>Date.now())} onChange={e=>setApiTests(e.target.checked)}/><span><b>اختبار عزل بحسابين — اختياري ومتقدم</b><small>أفوض ست حالات GET على موارد الاختبار بالإعداد الموثق: المالكان، الحساب الآخر والزائر. لا عمليات كتابة.</small></span></label>}{!state.apiConfigs?.some(c=>c.projectId===scanProject&&c.verifiedUntil>Date.now())&&<p>الفحص التلقائي يعمل دون إعداد حسابين. اختبار عزل الهويات قدرة إضافية اختيارية يمكن تجهيزها لاحقًا من GitHub وAPI.</p>}{!(state.projects.find(p=>p.id===scanProject)?.verified_until!>Date.now())&&<p>لتفعيل فحص التطبيق المنشور، أكمل إثبات النطاق من صفحة المشاريع. ربط GitHub وحده لا يثبت النطاق.</p>}</fieldset>}<label className="checkbox-label"><input type="checkbox" required checked={authorized} onChange={e=>setAuthorized(e.target.checked)}/><span>{scanKind==='repository'?'أملك المستودع أو لدي تفويض بقراءة كوده وتحليله.':'أملك الموقع أو لدي تفويض بفحصه.'} أفهم حدود الفحص الموضحة.</span></label><button className="primary wide" disabled={!!busy||!authorized||preview||(scanKind==='repository'&&!(state.repositories??[]).some(r=>r.project_id===scanProject))}><ScanLine size={17}/> {scanKind==='repository'?'بدء التحليل العميق':'بدء فحص الرابط'}</button>{preview&&<p>تشغيل الفحص الفعلي يتطلب تسجيل الدخول.</p>}</form></Modal>}
-  {detail&&scan&&<Modal error={error} wide title={detail.title} subtitle={`${cats[detail.category]} · ${detail.rule}`} onClose={()=>setDetail(null)}><div className="detail-meta"><Badge level={detail.severity}/><span><CheckCircle2 size={14}/> ثقة القاعدة: {detail.confidence==='high'?'عالية':'متوسطة'}</span><span>دليل مرصود • ليس إثبات استغلال</span></div><h3>ما الذي وجدناه؟</h3><p>{detail.description}</p><div className="evidence"><span><Terminal size={15}/> الدليل</span><pre>{detail.evidence}</pre><code dir="ltr">{detail.url}</code>{detail.file&&<p><b>الملف والسطر: </b><bdi>{detail.file}:{detail.line??'—'}</bdi> <a href={detail.url+(detail.line?'#L'+detail.line:'')} target="_blank" rel="noopener noreferrer">فتح المصدر ↗</a></p>}</div><h3>الإجراء المقترح</h3><p>{detail.recommendation}</p><SecurityDetails detail={detail.security}/>{!detail.security&&<><h3>التحقق من الإصلاح</h3><ul>{detail.checks.map(c=><li key={c}>{c}</li>)}</ul></>}<div className="detail-actions"><button className="primary" disabled={!!busy} onClick={()=>{if(preview){setPrompt(remediationPrompt(detail));return;}void action('prompt',async()=>{const data=await api(`scans/${scan.id}/findings/${detail.id}/prompt`,'POST',{});setPrompt(data.prompt);});}}><FileCode2 size={17}/> إنشاء برومبت</button><button className="secondary" disabled={!!busy||preview} title={preview?'شرح AI يحتاج حسابًا؛ البرومبت النصي متاح هنا.':undefined} onClick={()=>action('ai',async()=>{const data=await api(`scans/${scan.id}/findings/${detail.id}/explain`,'POST',{});setAnalysis(data.analysis);})}>{busy==='ai'?<LoaderCircle className="spin" size={17}/>:<Command size={17}/>} شرح نصّي بواسطة Ollama</button></div>{analysis&&<div className="ai-answer"><span className="tiny-badge">AI · تفسير يحتاج مراجعتك</span><pre>{analysis}</pre></div>}{prompt&&<div className="prompt-output"><div><b>برومبت الإصلاح</b><button onClick={()=>copy(prompt)}><Copy size={15}/> نسخ</button></div><textarea aria-label="برومبت الإصلاح" readOnly value={prompt} rows={12}/><small>قالب من حقول التقرير؛ لا يتطلب استدعاء النموذج.</small></div>}<div className="detail-later"><GitBranch size={17}/><span>ربط المستودع والتحليل الثابت متاحان. تطبيق patch وفتح Pull Request لم ينفذا بعد؛ البرومبت متاح للمراجعة والتطبيق.</span></div></Modal>}
-  {busy&&busy!=='auth'&&<div className="working" role="status"><LoaderCircle size={16} className="spin"/>{busy==='ai'?'ننتظر Ollama… قد يستغرق حتى 90 ثانية':'جارٍ تنفيذ الطلب…'}</div>}
- </div>;
+// 2. Config / Constants
+const POLL_INTERVAL_MS = 3000;
+const ACTIVE_STATUSES = new Set<Scan['status']>(['queued', 'running']);
+
+// 3. Types
+export type State = {
+  user: { id: string; email: string };
+  projects: Project[];
+  repositories?: RepositoryLink[];
+  apiConfigs?: ApiConfigInfo[];
+  scans: Scan[];
+  workerOnline: boolean;
+  worker?: {
+    online: boolean;
+    compatible: boolean;
+    version: string | null;
+    mode: string;
+    detail: string;
+  };
+  ai: {
+    provider: string;
+    model: string;
+    vision: boolean;
+    patch: boolean;
+  };
+};
+
+// 4. Helpers / Hooks
+function formatDate(ts: number, lang: 'en' | 'ar'): string {
+  return new Intl.DateTimeFormat(lang, {
+    month: 'short',
+    day: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+  }).format(ts);
 }
-function Stat({title,value,icon,note,danger=false}:{title:string;value:number;icon:React.ReactNode;note:string;danger?:boolean}){return <article className={'stat-card '+(danger?'danger':'')}><div><span>{title}</span><i>{icon}</i></div><b>{value.toLocaleString('en')}</b><p>{note}</p></article>;}
+
+function mergeScanStatus(
+  scans: Scan[],
+  scanId: string,
+  patch: Awaited<ReturnType<typeof getScanStatus>>,
+): Scan[] {
+  return scans.map((s) => {
+    if (s.id !== scanId) return s;
+    const baseResult = s.result ?? {
+      findings: [],
+      services: [],
+      coverage: [],
+      pages: [],
+      errors: [],
+      scope: '',
+      engine: 'aegis-serverless@0.12.0',
+    };
+    return {
+      ...s,
+      status: patch.status,
+      stage: patch.stage,
+      updated_at: patch.updated_at,
+      error: patch.error,
+      result: { ...baseResult, events: patch.events },
+    };
+  });
+}
+
+// 5. Sub-components
+function ReportsHistoryView({
+  scans,
+  projectName,
+  onOpenScan,
+}: {
+  scans: Scan[];
+  projectName: (id: string) => string;
+  onOpenScan: (scanId: string) => void;
+}) {
+  const { t, lang, dir } = useI18n();
+  const UpArrow = dir === 'rtl' ? ArrowUpLeft : ArrowUpRight;
+
+  return (
+    <section className="history-card">
+      <header>
+        <div>
+          <h2>{t.reports.title}</h2>
+          <p>{t.reports.subtitle}</p>
+        </div>
+        <span>
+          {scans.length} {t.reports.countSuffix}
+        </span>
+      </header>
+      {scans.length > 0 ? (
+        <div className="table-scroll">
+          <table>
+            <thead>
+              <tr>
+                <th>{t.reports.colProjectDate}</th>
+                <th>{t.reports.colStatus}</th>
+                <th>{t.reports.colPages}</th>
+                <th>{t.reports.colFindings}</th>
+                <th>{t.reports.colAction}</th>
+              </tr>
+            </thead>
+            <tbody>
+              {scans.map((s) => (
+                <tr key={s.id}>
+                  <td>
+                    <b>{projectName(s.project_id)}</b>
+                    <small>
+                      {formatDate(s.created_at, lang)}
+                      {s.is_demo ? ` · ${t.reports.demoTag}` : ''}
+                    </small>
+                  </td>
+                  <td>{t.scanStatus[s.status]}</td>
+                  <td>{s.result?.repository?.analyzed ?? s.result?.pages.length ?? '—'}</td>
+                  <td>{s.result?.findings.length ?? '—'}</td>
+                  <td>
+                    <button type="button" className="text-button" onClick={() => onOpenScan(s.id)}>
+                      {t.reports.openResults} <UpArrow size={15} />
+                    </button>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      ) : (
+        <div className="activity-empty">{t.reports.empty}</div>
+      )}
+    </section>
+  );
+}
+
+function ServicesView({
+  scan,
+  projectName,
+  onPickReport,
+  onDemo,
+}: {
+  scan?: Scan;
+  projectName: string;
+  onPickReport: () => void;
+  onDemo: () => void;
+}) {
+  const { t, lang, dir } = useI18n();
+  const UpArrow = dir === 'rtl' ? ArrowUpLeft : ArrowUpRight;
+  const services = scan?.result?.services ?? [];
+
+  function statusLabel(status: 'observed_reference' | 'observed_request' | 'blocked_request'): string {
+    if (status === 'observed_request') return t.services.statusObservedRequest;
+    if (status === 'blocked_request') return t.services.statusBlockedRequest;
+    return t.services.statusObservedRef;
+  }
+
+  return (
+    <>
+      <section className="selected-scan">
+        <div>
+          <span className="section-kicker">{t.services.kicker}</span>
+          <h2>{scan ? projectName : t.services.noScan}</h2>
+          <p>{scan ? formatDate(scan.created_at, lang) : t.services.noScanHint}</p>
+        </div>
+        <button type="button" className="secondary" onClick={onPickReport}>
+          {t.services.pickOtherBtn} <UpArrow size={16} />
+        </button>
+      </section>
+
+      <div className="alert info">
+        <Info size={18} />
+        <span>{t.services.infoBanner}</span>
+      </div>
+
+      {services.length > 0 ? (
+        <div className="services-grid">
+          {services.map((svc) => (
+            <article key={svc.origin} className="service-card">
+              <span className="service-icon">
+                <Network size={25} />
+              </span>
+              <div>
+                <h3>{svc.type}</h3>
+                <p dir="ltr">{svc.origin}</p>
+              </div>
+              <span className="status pending">{statusLabel(svc.status)}</span>
+              <div className="service-details">
+                <small>{t.services.sourceLabel}</small>
+                <code>{svc.source}</code>
+                <small>{t.services.pathsLabel}</small>
+                {svc.paths.map((p) => (
+                  <code key={p}>{p}</code>
+                ))}
+                <p>
+                  <Shield size={14} /> {t.services.authNote}
+                </p>
+              </div>
+            </article>
+          ))}
+        </div>
+      ) : (
+        <section className="empty-state">
+          <Network size={38} />
+          <h2>{t.services.emptyTitle}</h2>
+          <p>{t.services.emptyDesc}</p>
+          <button type="button" className="secondary" onClick={onDemo}>
+            {t.services.tryDemoBtn}
+          </button>
+        </section>
+      )}
+    </>
+  );
+}
+
+function SettingsView({ ai }: { ai: State['ai'] }) {
+  const { t } = useI18n();
+  const roadmapItems = [
+    t.settings.roadmap.patchPr,
+    t.settings.roadmap.rlsMatrix,
+    t.settings.roadmap.runtimeHeader,
+  ];
+
+  return (
+    <div className="settings-grid">
+      <section className="card settings-card">
+        <span className="setting-icon">
+          <Code2 size={23} />
+        </span>
+        <span className="tiny-badge">SERVER-SIDE ONLY</span>
+        <h2>{t.settings.aiCardTitle}</h2>
+        <p>{t.settings.aiCardDesc}</p>
+        <dl>
+          <div>
+            <dt>{t.settings.providerLabel}</dt>
+            <dd dir="ltr">{ai.provider}</dd>
+          </div>
+          <div>
+            <dt>{t.settings.modelLabel}</dt>
+            <dd dir="ltr">{ai.model}</dd>
+          </div>
+          <div>
+            <dt>{t.settings.capabilityLabel}</dt>
+            <dd>{t.settings.capabilityVal}</dd>
+          </div>
+          <div>
+            <dt>{t.settings.timeoutLabel}</dt>
+            <dd>{t.settings.timeoutVal}</dd>
+          </div>
+          <div>
+            <dt>{t.settings.inputTypeLabel}</dt>
+            <dd>{t.settings.inputTypeVal}</dd>
+          </div>
+        </dl>
+        <div className="notice-box">{t.settings.aiNotice}</div>
+      </section>
+
+      <section className="card settings-card">
+        <span className="setting-icon">
+          <GitBranch size={23} />
+        </span>
+        <h2>{t.settings.deepCardTitle}</h2>
+        <p>{t.settings.deepCardDesc}</p>
+        {roadmapItems.map((item) => (
+          <div key={item.title} className="roadmap-item">
+            <span>
+              <b>{item.title}</b>
+              <small>{item.sub}</small>
+            </span>
+            <span className="planned">{t.settings.plannedBadge}</span>
+          </div>
+        ))}
+      </section>
+
+      <section className="card settings-card full">
+        <h3>{t.settings.runtimeCardTitle}</h3>
+        <div className="run-grid">
+          {t.settings.runtimeItems.map((item) => (
+            <div key={item.title}>
+              <b>{item.title}</b>
+              <code dir="ltr">{item.code}</code>
+            </div>
+          ))}
+        </div>
+        <p className="muted">{t.settings.runtimeNote}</p>
+      </section>
+    </div>
+  );
+}
+
+function AddProjectModal({
+  busy,
+  error,
+  onClose,
+  onCreate,
+}: {
+  busy: string;
+  error: string;
+  onClose: () => void;
+  onCreate: (name: string, url: string) => Promise<void>;
+}) {
+  const { t } = useI18n();
+  const [name, setName] = useState('');
+  const [url, setUrl] = useState('');
+
+  async function handleSubmit(e: React.FormEvent) {
+    e.preventDefault();
+    await onCreate(name, url);
+  }
+
+  return (
+    <Modal
+      error={error}
+      title={t.projects.newModalTitle}
+      subtitle={t.projects.newModalSubtitle}
+      onClose={onClose}
+    >
+      <form onSubmit={(e) => void handleSubmit(e)}>
+        <label>
+          {t.projects.projectNameLabel}
+          <input
+            autoFocus
+            required
+            minLength={2}
+            maxLength={80}
+            value={name}
+            onChange={(e) => setName(e.target.value)}
+            placeholder={t.projects.projectNamePlaceholder}
+          />
+        </label>
+        <label>
+          {t.projects.projectUrlLabel}
+          <input
+            dir="ltr"
+            type="url"
+            required
+            value={url}
+            onChange={(e) => setUrl(e.target.value)}
+            placeholder={t.projects.projectUrlPlaceholder}
+          />
+        </label>
+        <p className="form-hint">{t.projects.projectUrlHint}</p>
+        <button type="submit" className="primary wide" disabled={!!busy}>
+          <Plus size={17} /> {t.projects.createAndVerifyBtn}
+        </button>
+      </form>
+    </Modal>
+  );
+}
+
+function WorkspaceContent({
+  preview = false,
+  initial = null,
+}: {
+  preview?: boolean;
+  initial?: State | null;
+}) {
+  const { t, lang, dir } = useI18n();
+  const UpArrow = dir === 'rtl' ? ArrowUpLeft : ArrowUpRight;
+
+  const [state, setState] = useState<State | null>(initial);
+  const [loading, setLoading] = useState(!preview);
+  const [tab, setTab] = useState<AppTab>('overview');
+  const [error, setError] = useState('');
+  const [notice, setNotice] = useState('');
+  const [busy, setBusy] = useState('');
+
+  const [scanId, setScanId] = useState('');
+  const [selectedProject, setSelectedProject] = useState('all');
+
+  const [newProjectOpen, setNewProjectOpen] = useState(false);
+  const [verifyTarget, setVerifyTarget] = useState<Project | null>(null);
+  const [newScanConfig, setNewScanConfig] = useState<{
+    projectId?: string;
+    kind: 'url' | 'repository';
+  } | null>(null);
+  const [detailFinding, setDetailFinding] = useState<Finding | null>(null);
+
+  useEffect(() => {
+    window.scrollTo({ top: 0 });
+  }, [tab]);
+
+  const refresh = useCallback(async () => {
+    if (preview) return;
+    try {
+      const next = await api<State>('state');
+      setState(next);
+    } catch (e) {
+      if (e instanceof ApiError && e.status === 401) {
+        setState(null);
+      } else {
+        setError(e instanceof Error ? e.message : t.errors.refreshFailed);
+      }
+    } finally {
+      setLoading(false);
+    }
+  }, [preview, t.errors.refreshFailed]);
+
+  useEffect(() => {
+    void refresh();
+  }, [refresh]);
+
+  const activeScan = state?.scans.find((s) => ACTIVE_STATUSES.has(s.status));
+  const activeScanId = activeScan?.id;
+
+  useEffect(() => {
+    if (!activeScanId || preview) return;
+    const timer = setInterval(() => {
+      void getScanStatus(activeScanId)
+        .then((statusPatch) => {
+          setState((prev) =>
+            prev
+              ? { ...prev, scans: mergeScanStatus(prev.scans, activeScanId, statusPatch) }
+              : prev,
+          );
+          if (!ACTIVE_STATUSES.has(statusPatch.status)) {
+            void refresh();
+          }
+        })
+        .catch(() => {
+          // Keep polling quietly; explicit refresh handles recovery.
+        });
+    }, POLL_INTERVAL_MS);
+    return () => clearInterval(timer);
+  }, [activeScanId, preview, refresh]);
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setDetailFinding(null);
+        setVerifyTarget(null);
+        setNewProjectOpen(false);
+        setNewScanConfig(null);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, []);
+
+  async function runAction(key: string, fn: () => Promise<void>) {
+    if (preview) {
+      setError(t.errors.previewReadOnly);
+      return;
+    }
+    if (busy) return;
+    setBusy(key);
+    setError('');
+    try {
+      await fn();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : t.errors.actionFailed);
+    } finally {
+      setBusy('');
+    }
+  }
+
+  async function copyText(text: string) {
+    try {
+      await navigator.clipboard.writeText(text);
+      setNotice(t.common.copied);
+    } catch {
+      setNotice(t.common.copyFailed);
+    }
+  }
+
+  async function loadDemo() {
+    await runAction('demo', async () => {
+      const data = await api<{ scan: Scan }>('demo', 'POST', {});
+      await refresh();
+      setScanId(data.scan.id);
+      setTab('overview');
+      setNotice(t.errors.demoLoaded);
+    });
+  }
+
+  if (loading) {
+    return (
+      <div className="loading-screen">
+        <BrandLogo />
+        <LoaderCircle className="spin" />
+        <p>{t.common.loadingWorkspace}</p>
+      </div>
+    );
+  }
+
+  if (!state) {
+    return (
+      <AuthScreen
+        busy={busy}
+        error={error}
+        onSubmit={async (mode, email, password) => {
+          await runAction('auth', async () => {
+            await api(`auth/${mode}`, 'POST', { email, password });
+            await refresh();
+          });
+        }}
+      />
+    );
+  }
+
+  const projectScans = state.scans.filter(
+    (s) => selectedProject === 'all' || s.project_id === selectedProject,
+  );
+  const currentScan = chooseScan(state.scans, selectedProject, scanId, tab === 'activity');
+  const previous = previousComparable(projectScans, currentScan);
+  const projectName = (id: string) =>
+    state.projects.find((p) => p.id === id)?.name ?? t.common.projectFallback;
+
+  const openNewScan = (p?: Project, kind: 'url' | 'repository' = 'url') => {
+    setNewScanConfig({ projectId: p?.id ?? state.projects[0]?.id, kind });
+  };
+
+  async function handleToggleSuppress(finding: Finding, reason = '') {
+    if (!currentScan) return;
+    await runAction('suppress', async () => {
+      const isSuppressed = finding.status === 'suppressed';
+      if (isSuppressed) {
+        await restoreFinding(currentScan.id, finding.id);
+        setNotice(t.errors.restoredNotice);
+      } else {
+        await suppressFinding(currentScan.id, finding.id, reason);
+        setNotice(t.errors.suppressedNotice);
+      }
+      const nextStatus: Finding['status'] = isSuppressed ? 'open' : 'suppressed';
+      setDetailFinding((prev) =>
+        prev && prev.id === finding.id ? { ...prev, status: nextStatus } : prev,
+      );
+      await refresh();
+    });
+  }
+
+  async function handleExportMarkdown(scan: Scan) {
+    if (preview) {
+      triggerFileDownload(markdownReport(scan, lang), 'aegis-demo-report.md', 'text/markdown;charset=utf-8');
+      return;
+    }
+    await runAction('export', async () => {
+      const { markdown } = await exportScanMarkdown(scan.id, lang);
+      triggerFileDownload(markdown, `aegis-report-${scan.id.slice(0, 8)}.md`, 'text/markdown;charset=utf-8');
+    });
+  }
+
+  async function handleGenerateBundlePrompt(scan: Scan, findingIds: string[]): Promise<string> {
+    if (preview) {
+      return '';
+    }
+    let output = '';
+    await runAction('prompt', async () => {
+      const res = await generateScanPrompt(scan.id, findingIds, lang);
+      output = res.prompt;
+    });
+    return output;
+  }
+
+  const monitorScan = activeScan ?? currentScan;
+
+  return (
+    <AppShell
+      userEmail={state.user.email}
+      tab={tab}
+      onTab={setTab}
+      projectsCount={state.projects.length}
+      scansCount={state.scans.length}
+      workerOnline={state.workerOnline}
+      workerDetail={state.worker?.detail}
+      preview={preview}
+      error={error}
+      notice={notice}
+      onDismissError={() => setError('')}
+      onDismissNotice={() => setNotice('')}
+      onAddProject={() => setNewProjectOpen(true)}
+      onNewScan={() => (state.projects.length ? openNewScan() : setNewProjectOpen(true))}
+      onLogout={() =>
+        void runAction('logout', async () => {
+          await api('auth/logout', 'POST', {});
+          await refresh();
+        })
+      }
+      activeScan={
+        activeScan
+          ? { projectName: projectName(activeScan.project_id), stage: activeScan.stage }
+          : undefined
+      }
+    >
+      {tab === 'projects' && (
+        <ProjectsView
+          projects={state.projects}
+          scans={state.scans}
+          onVerify={(p) => setVerifyTarget(p)}
+          onNewScan={(p) => openNewScan(p, 'url')}
+          onOpenRepos={() => setTab('repositories')}
+          onAddProject={() => setNewProjectOpen(true)}
+          onDeleteProject={(p) => {
+            if (confirm(t.common.confirmDeleteProject)) {
+              void runAction('delete', async () => {
+                await api(`projects/${p.id}`, 'DELETE', {});
+                await refresh();
+              });
+            }
+          }}
+        />
+      )}
+
+      {tab === 'activity' && (
+        <>
+          <div className="section-line">
+            <h2>{t.progress.selectLabel}</h2>
+            <select
+              aria-label={t.progress.selectLabel}
+              value={monitorScan?.id ?? ''}
+              onChange={(e) => setScanId(e.target.value)}
+              disabled={!!activeScan}
+            >
+              {state.scans.map((s) => (
+                <option key={s.id} value={s.id}>
+                  {projectName(s.project_id)} ·{' '}
+                  {s.kind === 'repository' ? t.progress.repoScanKind : t.progress.urlScanKind} ·{' '}
+                  {formatDate(s.created_at, lang)} · {t.scanStatus[s.status]}
+                </option>
+              ))}
+            </select>
+          </div>
+          {monitorScan?.is_demo === 1 && <div className="demo-note">{t.progress.demoBanner}</div>}
+          <ScanProgressView
+            scan={monitorScan}
+            workerOnline={state.workerOnline}
+            onResults={() => {
+              if (monitorScan) setScanId(monitorScan.id);
+              setSelectedProject('all');
+              setTab('overview');
+            }}
+            onCancel={() => {
+              if (!monitorScan) return;
+              void runAction('cancel', async () => {
+                await api(`scans/${monitorScan.id}/cancel`, 'POST', {});
+                await refresh();
+              });
+            }}
+          />
+        </>
+      )}
+
+      {tab === 'reports' && (
+        <ReportsHistoryView
+          scans={state.scans}
+          projectName={projectName}
+          onOpenScan={(id) => {
+            setSelectedProject('all');
+            setScanId(id);
+            setTab('overview');
+          }}
+        />
+      )}
+
+      {tab === 'repositories' && (
+        <div className="repository-grid">
+          {state.projects.map((p) => {
+            const link = (state.repositories ?? []).find((r) => r.project_id === p.id);
+            return (
+              <div key={p.id}>
+                <RepositoryPanel
+                  key={p.id + (link?.id ?? '')}
+                  projectId={p.id}
+                  projectName={p.name}
+                  link={link}
+                  preview={preview}
+                  onChanged={refresh}
+                  onScan={() => openNewScan(p, 'repository')}
+                />
+                <ApiTestPanel
+                  project={p}
+                  config={state.apiConfigs?.find((c) => c.projectId === p.id)}
+                  preview={preview}
+                  onChanged={refresh}
+                />
+              </div>
+            );
+          })}
+          {!state.projects.length && <div className="notice-box">{t.repository.noProjectsNotice}</div>}
+        </div>
+      )}
+
+      {tab === 'services' && (
+        <ServicesView
+          scan={currentScan}
+          projectName={currentScan ? projectName(currentScan.project_id) : ''}
+          onPickReport={() => setTab('reports')}
+          onDemo={() => void loadDemo()}
+        />
+      )}
+
+      {tab === 'settings' && <SettingsView ai={state.ai} />}
+
+      {tab === 'overview' && (
+        <>
+          {state.scans.length === 0 && (
+            <section className="start-panel">
+              <div>
+                <span className="tiny-badge">{t.dashboard.startPanelBadge}</span>
+                <h2>{t.dashboard.startPanelTitle}</h2>
+                <p>{t.dashboard.startPanelBody}</p>
+              </div>
+              <button type="button" className="secondary" onClick={() => void loadDemo()} disabled={!!busy}>
+                {t.dashboard.startPanelBtn} <UpArrow size={17} />
+              </button>
+            </section>
+          )}
+
+          <div className="section-line report-heading">
+            <h2>
+              {t.dashboard.selectorHeading} <span>{t.dashboard.selectorEyebrow}</span>
+            </h2>
+            <div className="selectors">
+              <select
+                aria-label={t.dashboard.projectSelectorAria}
+                value={selectedProject}
+                onChange={(e) => {
+                  setSelectedProject(e.target.value);
+                  setScanId('');
+                }}
+              >
+                <option value="all">{t.dashboard.allProjects}</option>
+                {state.projects.map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.name}
+                  </option>
+                ))}
+              </select>
+              {projectScans.length > 0 && (
+                <select
+                  aria-label={t.dashboard.reportSelectorAria}
+                  value={currentScan?.id ?? ''}
+                  onChange={(e) => setScanId(e.target.value)}
+                >
+                  {projectScans.map((s) => (
+                    <option key={s.id} value={s.id}>
+                      {projectName(s.project_id)} ·{' '}
+                      {s.kind === 'repository' ? t.progress.repoScanKind : t.progress.urlScanKind} ·{' '}
+                      {formatDate(s.created_at, lang)}
+                      {s.is_demo ? ` · ${t.reports.demoTag}` : ''}
+                    </option>
+                  ))}
+                </select>
+              )}
+            </div>
+          </div>
+
+          {!currentScan ? (
+            <section className="empty-state">
+              <div className="empty-icon">
+                <ScanLine size={34} />
+              </div>
+              <h2>{t.dashboard.emptyStateTitle}</h2>
+              <p>{t.dashboard.emptyStateBody}</p>
+              <div>
+                <button type="button" className="primary" onClick={() => setNewProjectOpen(true)}>
+                  <Plus size={17} /> {t.dashboard.emptyStateAddBtn}
+                </button>
+                <button type="button" className="secondary" disabled={!!busy} onClick={() => void loadDemo()}>
+                  {t.dashboard.emptyStateDemoBtn} <UpArrow size={16} />
+                </button>
+              </div>
+              <span className="empty-note">
+                <ShieldCheck size={14} /> {t.dashboard.emptyStateNote}
+              </span>
+            </section>
+          ) : (
+            <>
+              {currentScan.is_demo === 1 && (
+                <div className="demo-note">
+                  <Info size={16} />
+                  <span>{t.common.demoBanner}</span>
+                </div>
+              )}
+              <section className="selected-scan">
+                <div>
+                  <span className="section-kicker">{t.dashboard.selectedScanKicker}</span>
+                  <h2>{projectName(currentScan.project_id)}</h2>
+                  <p dir="ltr">
+                    {currentScan.result?.scope ??
+                      state.projects.find((p) => p.id === currentScan.project_id)?.url}
+                  </p>
+                  <small>
+                    {formatDate(currentScan.created_at, lang)} · {t.scanStatus[currentScan.status]} ·{' '}
+                    {currentScan.result?.repository
+                      ? `${currentScan.result.repository.analyzed} ${t.dashboard.filesUnit}`
+                      : `${currentScan.result?.pages.length ?? 0} ${t.dashboard.pagesUnit}`}
+                  </small>
+                </div>
+              </section>
+
+              <SecurityDashboard
+                key={currentScan.id}
+                scan={currentScan}
+                previousScan={previous}
+                projectName={projectName(currentScan.project_id)}
+                preview={preview}
+                busy={busy}
+                onSelectFinding={(f) => setDetailFinding(f)}
+                onToggleSuppress={(f) => handleToggleSuppress(f)}
+                onRescan={() => {
+                  const p = state.projects.find((item) => item.id === currentScan.project_id);
+                  if (!p) return;
+                  if (p.verified_until > Date.now()) openNewScan(p, currentScan.kind ?? 'url');
+                  else setVerifyTarget(p);
+                }}
+                onExportMarkdown={handleExportMarkdown}
+                onGenerateBundlePrompt={handleGenerateBundlePrompt}
+                onCopy={copyText}
+              />
+            </>
+          )}
+        </>
+      )}
+
+      {newProjectOpen && (
+        <AddProjectModal
+          busy={busy}
+          error={error}
+          onClose={() => setNewProjectOpen(false)}
+          onCreate={async (name, url) => {
+            await runAction('project', async () => {
+              const data = await api<{ project: Project }>('projects', 'POST', { name, url });
+              await refresh();
+              setNewProjectOpen(false);
+              setVerifyTarget(data.project);
+              setTab('projects');
+            });
+          }}
+        />
+      )}
+
+      {verifyTarget && (
+        <VerifyDomainModal
+          project={verifyTarget}
+          busy={busy}
+          error={error}
+          onClose={() => setVerifyTarget(null)}
+          onCopy={copyText}
+          onVerify={async (method) => {
+            await runAction('verify', async () => {
+              await api(`projects/${verifyTarget.id}/verify`, 'POST', { method });
+              setVerifyTarget(null);
+              await refresh();
+              setNotice(
+                method === 'file' ? t.errors.verifiedFileNotice : t.errors.verifiedDnsNotice,
+              );
+            });
+          }}
+        />
+      )}
+
+      {newScanConfig && (
+        <NewScanModal
+          projects={state.projects}
+          repositories={state.repositories ?? []}
+          apiConfigs={state.apiConfigs ?? []}
+          initialProjectId={newScanConfig.projectId}
+          initialKind={newScanConfig.kind}
+          preview={preview}
+          busy={busy}
+          error={error}
+          onClose={() => setNewScanConfig(null)}
+          onGoToRepos={() => {
+            setNewScanConfig(null);
+            setTab('repositories');
+          }}
+          onSubmit={async (payload: NewScanPayload) => {
+            await runAction('scan', async () => {
+              const { projectId, ...body } = payload;
+              const data = await api<{ scan: Scan }>(`projects/${projectId}/scan`, 'POST', body);
+              await refresh();
+              setSelectedProject('all');
+              setScanId(data.scan.id);
+              setNewScanConfig(null);
+              setTab('activity');
+            });
+          }}
+        />
+      )}
+
+      {detailFinding && currentScan && (
+        <FindingDetailModal
+          finding={detailFinding}
+          scanId={currentScan.id}
+          preview={preview}
+          busy={busy}
+          onClose={() => setDetailFinding(null)}
+          onToggleSuppress={handleToggleSuppress}
+          onCopy={copyText}
+        />
+      )}
+
+      {busy && busy !== 'auth' && (
+        <div className="working" role="status">
+          <LoaderCircle size={16} className="spin" />
+          {busy === 'ai' ? t.common.waitingAi : t.common.working}
+        </div>
+      )}
+    </AppShell>
+  );
+}
+
+// 6. Main Component
+export default function Workspace({
+  preview = false,
+  initial = null,
+}: {
+  preview?: boolean;
+  initial?: State | null;
+}) {
+  return (
+    <I18nProvider>
+      <WorkspaceContent preview={preview} initial={initial} />
+    </I18nProvider>
+  );
+}
