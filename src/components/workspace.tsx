@@ -94,7 +94,7 @@ export default function Workspace({preview=false,initial=null}:{preview?:boolean
     </>}
     {reportView==='security'&&<SecurityCenter result={result} onFinding={openFinding} onPrompt={()=>{setOutputMode('prompt');setReportView('outputs');}}/>}
     {reportView==='checks'&&(result?.checks?<CheckLedger checks={result.checks} category='all'/>:<div className='activity-empty'>لم يسجّل هذا الفحص قواعد بعد.</div>)}
-    {reportView==='outputs'&&<ScanOutputs key={scan.id} scan={scan} projectName={projectName(scan.project_id)} preview={preview} mode={outputMode} onMode={setOutputMode} initialCategory={previousView.current==='security'?'security':'all'}/>}
+    {reportView==='outputs'&&<ScanOutputs key={scan.id} scan={scan} projectName={projectName(scan.project_id)} preview={preview} mode={outputMode} onMode={setOutputMode} initialCategory="all"/>}
 
     {compare&&previous&&<section className="comparison card"><div><h3>مقارنة الظهور</h3><p>المقارنة نصية لنفس معرف المشكلة؛ ليست إثباتًا لإصلاح أو تكافؤ التغطية.</p></div><div className="comparison-values"><span><b>{allFindings.filter(isNew).length}</b> ظهر حديثًا</span><span><b>{allFindings.filter(f=>!isNew(f)).length}</b> مستمر</span><span><b>{previous.result!.findings.filter(p=>!allFindings.some(f=>f.id===p.id)).length}</b> لم يُرصد مجددًا — يحتاج تحققًا</span></div></section>}
     {result&&<div className="engine-strip"><span><Terminal size={14}/> {result.engine}</span><span><Clock size={14}/> {date(scan.updated_at)}</span><span>{result.errors.length} تنبيه تغطية</span><details><summary>تفاصيل الجمع</summary>{result.errors.map((e,i)=><p key={i}>{e}</p>)}{result.pages.map(p=><p key={p.url} dir="ltr">{p.status} · {p.url} · {p.bytes} bytes{p.elapsedMs?' · '+p.elapsedMs+'ms HTTP':''}</p>)}</details></div>}
