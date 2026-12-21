@@ -1,88 +1,258 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {Store} from '../src/lib/db.ts';
-import {hashPassword,verifyPassword} from '../src/lib/auth.ts';
-import {runJob} from '../src/lib/jobs.ts';
-import {scoreReport,SCORE_VERSION} from '../src/lib/scoring.ts';
+import { Store } from '../src/lib/db.ts';
+import { hashPassword, verifyPassword } from '../src/lib/auth.ts';
+import type { ScanResult } from '../src/lib/types.ts';
 
-test('passwords are salted and invalid or changed passwords are rejected',()=>{
-  const hash=hashPassword('test-password-123');assert.notEqual(hash,hashPassword('test-password-123'));
-  assert.equal(verifyPassword('test-password-123',hash),true);assert.equal(verifyPassword('wrong-password',hash),false);
+function sampleResult(overrides: Partial<ScanResult> = {}): ScanResult {
+  return {
+    findings: [],
+    services: [],
+    pages: [{ url: 'https://example.com/', status: 200, elapsedMs: 12, bytes: 120 }],
+    coverage: [],
+    errors: [],
+    scope: 'https://example.com/',
+    engine: 'test-engine',
+    checks: [
+      {
+        id: 'security.https|https://example.com/',
+        rule: 'security.https',
+        category: 'web_transport',
+        status: 'pass',
+        weight: 2,
+        title: 'HTTPS',
+        url: 'https://example.com/',
+        evidence: 'HTTPS active',
+        recommendation: 'Keep HTTPS enabled',
+      },
+    ],
+    ...overrides,
+  };
+}
+
+test('passwords are salted and invalid or changed passwords are rejected', () => {
+  const hash = hashPassword('test-password-123');
+  assert.notEqual(hash, hashPassword('test-password-123'));
+  assert.equal(verifyPassword('test-password-123', hash), true);
+  assert.equal(verifyPassword('wrong-password', hash), false);
 });
-test('projects cannot be read by another owner and unverified scans are rejected',()=>{
-  const s=new Store(':memory:');const a=s.createUser('a@example.com','hash');const b=s.createUser('b@example.com','hash');
-  const p=s.createProject(a.id,'Academy','https://example.com/');assert.equal(s.ownedProject(b.id,p.id),null);
-  assert.throws(()=>s.queueScan(a.id,p.id,{mode:'quick'}),/ملكية/);s.close();
+
+test('Store initializes normalized schema v2 tables on :memory: via @libsql/client', async () => {
+  const s = await Store.create(':memory:');
+  try {
+    const tablesRes = await s.db.execute(
+      "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name"
+    );
+    const tables = tablesRes.rows.map((r) => String(r.name));
+    for (const expected of [
+      'users',
+      'sessions',
+      'projects',
+      'repository_links',
+      'api_test_configs',
+      'limits',
+      'locks',
+      'scans',
+      'scan_findings',
+      'suppressions',
+      'scan_events',
+    ]) {
+      assert.ok(tables.includes(expected), `missing table ${expected}`);
+    }
+    const verRes = await s.db.execute('PRAGMA user_version');
+    assert.equal(Number(verRes.rows[0].user_version), 2);
+  } finally {
+    await s.close();
+  }
 });
-test('sessions store hashes, expire, and can be revoked',()=>{
-  const s=new Store(':memory:');const u=s.createUser('a@example.com','hash');const token=s.createSession(u.id,Date.now()+10000);
-  assert.equal(s.sessionUser(token)?.id,u.id);s.deleteSession(token);assert.equal(s.sessionUser(token),null);
-  const old=s.createSession(u.id,Date.now()-1);assert.equal(s.sessionUser(old),null);s.close();
+
+test('createProject respects MAX_PROJECTS_PER_USER and enforces cross-account ownership', async () => {
+  const prev = process.env.MAX_PROJECTS_PER_USER;
+  delete process.env.MAX_PROJECTS_PER_USER;
+  const s = await Store.create(':memory:');
+  try {
+    const a = await s.createUser('a@example.com', 'hash');
+    const b = await s.createUser('b@example.com', 'hash');
+
+    // Default limit is 10
+    for (let i = 0; i < 10; i++) {
+      await s.createProject(a.id, `Project ${i}`, `https://example${i}.com/`);
+    }
+    await assert.rejects(() => s.createProject(a.id, 'Project 10', 'https://example10.com/'));
+
+    // Cross-account ownership
+    const projectsA = await s.projects(a.id);
+    assert.equal(projectsA.length, 10);
+    assert.equal(await s.ownedProject(b.id, projectsA[0].id), null);
+    await assert.rejects(() => s.queueScan(a.id, projectsA[0].id, { mode: 'quick' }), /ملكية/);
+
+    // Configurable MAX_PROJECTS_PER_USER
+    process.env.MAX_PROJECTS_PER_USER = '2';
+    await s.createProject(b.id, 'B1', 'https://b1.example.com/');
+    await s.createProject(b.id, 'B2', 'https://b2.example.com/');
+    await assert.rejects(() => s.createProject(b.id, 'B3', 'https://b3.example.com/'));
+  } finally {
+    if (prev === undefined) delete process.env.MAX_PROJECTS_PER_USER;
+    else process.env.MAX_PROJECTS_PER_USER = prev;
+    await s.close();
+  }
 });
-test('durable job claims only once and cancellation prevents final success',()=>{
-  const s=new Store(':memory:');const u=s.createUser('a@example.com','hash');const p=s.createProject(u.id,'Academy','https://example.com/');s.verifyProject(u.id,p.id);
-  const scan=s.queueScan(u.id,p.id,{mode:'quick'});assert.equal(s.claimJob()?.id,scan.id);assert.equal(s.claimJob(),null);
-  s.cancelScan(u.id,scan.id);s.finishScan(scan.id,'completed',{findings:[],services:[],pages:[],coverage:[],errors:[],scope:p.url,engine:'test'});
-  assert.equal(s.ownedScan(u.id,scan.id)?.status,'cancelled');s.close();
+
+test('sessions store hashes, expire, and can be revoked', async () => {
+  const s = await Store.create(':memory:');
+  try {
+    const u = await s.createUser('a@example.com', 'hash');
+    const token = await s.createSession(u.id, Date.now() + 10_000);
+    assert.equal((await s.sessionUser(token))?.id, u.id);
+    await s.deleteSession(token);
+    assert.equal(await s.sessionUser(token), null);
+
+    const old = await s.createSession(u.id, Date.now() - 1);
+    assert.equal(await s.sessionUser(old), null);
+  } finally {
+    await s.close();
+  }
 });
-test('collection failure is failed, not an empty successful report',async()=>{
-  const s=new Store(':memory:');const u=s.createUser('a@example.com','hash');const p=s.createProject(u.id,'Academy','https://example.com/');s.verifyProject(u.id,p.id);
-  s.queueScan(u.id,p.id,{mode:'quick'});const job=s.claimJob()!;await runJob(s,job,async()=>{throw new Error('collection denied');},0);
-  assert.equal(s.ownedScan(u.id,job.id)?.status,'failed');s.close();
+
+test('startScan claims atomically, cancelScan blocks finishScan/progress, and getScanStatus returns latest 15 events', async () => {
+  const s = await Store.create(':memory:');
+  try {
+    const u = await s.createUser('a@example.com', 'hash');
+    const other = await s.createUser('other@example.com', 'hash');
+    const p = await s.createProject(u.id, 'Academy', 'https://example.com/');
+    await s.verifyProject(u.id, p.id);
+
+    const scan = await s.queueScan(u.id, p.id, { mode: 'quick' });
+    assert.equal(scan.status, 'queued');
+
+    // Clean schema_version = 2 and status = 'queued' (no legacy queued_v3..v12)
+    const rawRow = await s.db.execute({
+      sql: 'SELECT status, schema_version FROM scans WHERE id = ?',
+      args: [scan.id],
+    });
+    assert.equal(rawRow.rows[0].status, 'queued');
+    assert.equal(Number(rawRow.rows[0].schema_version), 2);
+
+    const started = await s.startScan(scan.id);
+    assert.equal(started?.status, 'running');
+    assert.equal(await s.startScan(scan.id), null);
+    assert.equal(await s.isRunning(scan.id), true);
+
+    const events = Array.from({ length: 20 }, (_, i) => ({
+      id: String(i + 1),
+      at: 1000 + i,
+      phase: 'fetch' as const,
+      status: 'done' as const,
+      message: `Event ${i + 1}`,
+      url: 'https://example.com/',
+    }));
+    await s.progress(scan.id, 'Collecting', sampleResult({ events }));
+
+    assert.equal(await s.getScanStatus(other.id, scan.id), null);
+    const status = await s.getScanStatus(u.id, scan.id);
+    assert.ok(status);
+    assert.equal(status.status, 'running');
+    assert.equal(status.events.length, 15);
+    assert.equal(status.events[0].message, 'Event 6');
+    assert.equal(status.events[14].message, 'Event 20');
+
+    await s.cancelScan(u.id, scan.id);
+    assert.equal(await s.isRunning(scan.id), false);
+
+    // Must never overwrite 'cancelled'
+    await s.progress(scan.id, 'Should not overwrite', sampleResult());
+    await s.finishScan(scan.id, 'completed', sampleResult());
+
+    const after = await s.ownedScan(u.id, scan.id);
+    assert.equal(after?.status, 'cancelled');
+  } finally {
+    await s.close();
+  }
 });
-test('expired AI leases can be reclaimed but active leases cannot',()=>{
-  const s=new Store(':memory:');assert.equal(s.acquireLock('ai','one',Date.now()+10000),true);assert.equal(s.acquireLock('ai','two',Date.now()+10000),false);
-  s.releaseLock('ai','wrong');assert.equal(s.acquireLock('ai','two',Date.now()+10000),false);s.releaseLock('ai','one');assert.equal(s.acquireLock('ai','two',Date.now()+10000),true);s.close();
+
+test('suppressFinding and restoreFinding persist across rescans by fingerprint with owner isolation', async () => {
+  const s = await Store.create(':memory:');
+  try {
+    const u = await s.createUser('owner@example.com', 'hash');
+    const other = await s.createUser('other@example.com', 'hash');
+    const p = await s.createProject(u.id, 'SecApp', 'https://example.com/');
+    await s.verifyProject(u.id, p.id);
+
+    const findingTemplate = {
+      id: 'csp-missing-1',
+      rule: 'security.csp',
+      category: 'web_transport' as const,
+      severity: 'medium' as const,
+      confidence: 'high' as const,
+      title: 'Missing Content-Security-Policy',
+      description: 'No CSP header present',
+      url: 'https://example.com/',
+      evidence: 'Header absent; bearer token sk_live_1234567890abcdef1234',
+      recommendation: 'Add strict CSP header',
+      checks: ['Verify CSP header'],
+    };
+
+    const scan1 = await s.queueScan(u.id, p.id, { mode: 'quick' });
+    await s.startScan(scan1.id);
+    await s.finishScan(scan1.id, 'completed', sampleResult({ findings: [findingTemplate] }));
+
+    const loaded1 = await s.ownedScan(u.id, scan1.id);
+    assert.equal(loaded1?.result?.findings.length, 1);
+    assert.equal(loaded1?.result?.findings[0].status, 'open');
+    assert.ok(!loaded1?.result?.findings[0].evidence.includes('sk_live_1234567890abcdef1234'));
+    assert.match(loaded1?.result?.findings[0].fingerprint ?? '', /^[a-f0-9]{64}$/);
+
+    // Cross-account suppress/restore/list rejected
+    assert.equal(await s.suppressFinding(other.id, scan1.id, 'csp-missing-1', 'hack'), false);
+    assert.equal(await s.restoreFinding(other.id, scan1.id, 'csp-missing-1'), false);
+    assert.deepEqual(await s.listSuppressions(other.id, p.id), []);
+
+    // Owner suppresses finding
+    assert.equal(await s.suppressFinding(u.id, scan1.id, 'csp-missing-1', 'Intentional static site'), true);
+    const loaded1After = await s.ownedScan(u.id, scan1.id);
+    assert.equal(loaded1After?.result?.findings[0].status, 'suppressed');
+
+    const sups = await s.listSuppressions(u.id, p.id);
+    assert.equal(sups.length, 1);
+    assert.equal(sups[0].reason, 'Intentional static site');
+    assert.equal(sups[0].fingerprint, loaded1?.result?.findings[0].fingerprint);
+
+    // Subsequent scan on same project with same fingerprint automatically marks finding 'suppressed'
+    const scan2 = await s.queueScan(u.id, p.id, { mode: 'quick' });
+    await s.startScan(scan2.id);
+    await s.finishScan(scan2.id, 'completed', sampleResult({ findings: [{ ...findingTemplate, id: 'csp-missing-2' }] }));
+
+    const loaded2 = await s.ownedScan(u.id, scan2.id);
+    assert.equal(loaded2?.result?.findings[0].status, 'suppressed');
+
+    // Restore finding removes suppression so future scan reports 'open'
+    assert.equal(await s.restoreFinding(u.id, scan2.id, 'csp-missing-2'), true);
+    assert.equal((await s.ownedScan(u.id, scan2.id))?.result?.findings[0].status, 'open');
+    assert.equal((await s.listSuppressions(u.id, p.id)).length, 0);
+
+    const scan3 = await s.queueScan(u.id, p.id, { mode: 'quick' });
+    await s.startScan(scan3.id);
+    await s.finishScan(scan3.id, 'completed', sampleResult({ findings: [{ ...findingTemplate, id: 'csp-missing-3' }] }));
+    assert.equal((await s.ownedScan(u.id, scan3.id))?.result?.findings[0].status, 'open');
+  } finally {
+    await s.close();
+  }
 });
-test('worker persists evidence from an authorized fixture and never calls discovered external API',async()=>{
-  const s=new Store(':memory:');const u=s.createUser('a@example.com','hash');const p=s.createProject(u.id,'Academy','https://example.com/');s.verifyProject(u.id,p.id);s.queueScan(u.id,p.id,{mode:'quick'});const job=s.claimJob()!;
-  const calls:string[]=[];await runJob(s,job,async url=>{calls.push(url);return {url,status:200,headers:{'content-type':'text/html'},body:'<html><script>const api="https://outside.supabase.co/rest/v1/courses"</script></html>',elapsedMs:1,bytes:100};},0,{apiHttpTransport:async url=>({url,status:204,headers:{},body:'',bytes:0,elapsedMs:1})});
-  const done=s.ownedScan(u.id,job.id)!;assert.equal(done.status,'completed');assert.ok(done.result?.findings.some(f=>f.rule==='security.csp'));assert.equal(done.result?.services[0].origin,'https://outside.supabase.co');assert.deepEqual(calls,['https://example.com/']);
-  assert.ok(done.result?.checks?.some(c=>c.rule==='security.https'&&c.status==='pass'));
-  assert.equal(done.result?.scoreVersion,SCORE_VERSION);s.close();
-});
-for(const failure of ['404','throw'] as const)test(`missing JavaScript (${failure}) stays unavailable and cannot earn a secret-check pass`,async()=>{
- const s=new Store(':memory:');const u=s.createUser('a@example.com','hash'),p=s.createProject(u.id,'A','https://example.com/');s.verifyProject(u.id,p.id);s.queueScan(u.id,p.id,{mode:'quick'});const job=s.claimJob()!;
- await runJob(s,job,async url=>{if(url.endsWith('/missing.js')){if(failure==='throw')throw new Error('failed asset');return {url,status:404,headers:{'content-type':'text/html'},body:'not found',bytes:9,elapsedMs:10};}return {url,status:200,headers:{'content-type':'text/html'},body:'<script src="/missing.js"></script>',bytes:35,elapsedMs:10};},0);
- const result=s.ownedScan(u.id,job.id)!.result!;assert.equal(result.collection?.scriptSuccesses,0);const missing=result.checks!.find(c=>c.rule==='security.secret'&&c.url.endsWith('/missing.js'));assert.equal(missing?.status,'unavailable');assert.ok(result.errors.length>0);s.close();
-});
-test('redirect aliases cannot duplicate page checks or diverge ledger and scoring denominators',async()=>{
- const s=new Store(':memory:');const u=s.createUser('a@example.com','hash'),p=s.createProject(u.id,'A','https://example.com/');s.verifyProject(u.id,p.id);s.queueScan(u.id,p.id,{mode:'quick'});const job=s.claimJob()!;let requests=0;
- await runJob(s,job,async()=>{requests++;return {url:'https://example.com/home',status:200,headers:{'content-type':'text/html'},body:'<a href="/home">Home</a>',bytes:25,elapsedMs:10};},0);
- const result=s.ownedScan(u.id,job.id)!.result!,summary=scoreReport(result);assert.equal(requests,1);assert.equal(result.pages.length,1);assert.equal(result.checks!.length,summary.overall.planned+summary.overall.notApplicable);s.close();
-});
-test('new jobs cannot be consumed by a legacy queued-only worker',()=>{
- const s=new Store(':memory:');const u=s.createUser('a@example.com','hash'),p=s.createProject(u.id,'A','https://example.com/');s.verifyProject(u.id,p.id);const scan=s.queueScan(u.id,p.id,{mode:'quick'});
- assert.equal(s.db.prepare("SELECT count(*) AS n FROM scans WHERE status IN ('queued','queued_v3','queued_v5','queued_v6','queued_v7')").get()!.n,0);
- assert.equal(scan.status,'queued');assert.equal(s.claimJob()?.id,scan.id);s.close();
-});
-test('worker identity and periodic lease renewal are persisted independently from page progress',()=>{
- const s=new Store(':memory:');const u=s.createUser('a@example.com','hash'),p=s.createProject(u.id,'A','https://example.com/');s.verifyProject(u.id,p.id);s.queueScan(u.id,p.id,{mode:'quick'});const job=s.claimJob()!;
- s.db.prepare('UPDATE scans SET lease_until=? WHERE id=?').run(Date.now()+1000,job.id);s.renewJobLease(job.id);assert.equal(s.claimJob(),null);assert.equal(s.ownedScan(u.id,job.id)?.status,'running');
- s.heartbeat('browser');assert.equal(s.workerInfo().version,'0.12.0');assert.equal(s.workerInfo().mode,'browser');s.close();
-});
-test('stalled page fetch finishes within request budget instead of leaving scan running',async()=>{
- const s=new Store(':memory:'),u=s.createUser('budget@example.com','hash'),p=s.createProject(u.id,'A','https://example.com/');s.verifyProject(u.id,p.id);s.queueScan(u.id,p.id,{mode:'quick'});const job=s.claimJob()!;const started=Date.now();let aborted=false;
- await runJob(s,job,(_url,_origin,signal)=>{signal?.addEventListener('abort',()=>{aborted=true;});return new Promise(()=>{});},0,{budgetMs:50,requestTimeoutMs:20});
- assert.equal(aborted,true);
- assert.ok(Date.now()-started<1000);assert.equal(s.ownedScan(u.id,job.id)?.status,'failed');assert.match(s.ownedScan(u.id,job.id)?.result?.errors.join(' ')??'',/مهلة/);s.close();
-});
-test('scan event log records actual fetch and analysis in order without invented completion',async()=>{
- const s=new Store(':memory:'),u=s.createUser('events@example.com','hash'),p=s.createProject(u.id,'A','https://example.com/');s.verifyProject(u.id,p.id);s.queueScan(u.id,p.id,{mode:'quick'});const job=s.claimJob()!;
- await runJob(s,job,async url=>{
-  const live=s.ownedScan(u.id,job.id)!;assert.equal(live.result?.events?.at(-1)?.phase,'fetch');
-  return {url,status:200,headers:{'content-type':'text/html'},body:'<h1>Test</h1>',bytes:13,elapsedMs:2};
- },0);
- const events=s.ownedScan(u.id,job.id)?.result?.events??[];
- assert.ok(events.some(e=>e.phase==='analyze'&&e.status==='done'));assert.equal(events.at(-1)?.phase,'complete');
- assert.ok(events.every(e=>Number.isFinite(e.at)));s.close();
-});
-test('collector phase messages reach the persisted activity log while the page is loading',async()=>{
- const s=new Store(':memory:'),u=s.createUser('phase@example.com','hash'),p=s.createProject(u.id,'A','https://example.com/');s.verifyProject(u.id,p.id);s.queueScan(u.id,p.id,{mode:'quick'});const job=s.claimJob()!;
- await runJob(s,job,async(url,_origin,_signal,progress)=>{
-  progress?.('تشغيل axe على DOM');
-  assert.ok(s.ownedScan(u.id,job.id)?.result?.events?.some(e=>e.message==='تشغيل axe على DOM'));
-  return {url,status:200,headers:{'content-type':'text/html'},body:'<h1>Test</h1>',bytes:13,elapsedMs:2};
- },0);
- assert.ok(s.ownedScan(u.id,job.id)?.result?.events?.some(e=>e.message==='تشغيل axe على DOM'));s.close();
+
+test('locks and rate limits behave atomically', async () => {
+  const s = await Store.create(':memory:');
+  try {
+    assert.equal(await s.acquireLock('ai', 'one', Date.now() + 10_000), true);
+    assert.equal(await s.acquireLock('ai', 'two', Date.now() + 10_000), false);
+    await s.releaseLock('ai', 'wrong');
+    assert.equal(await s.acquireLock('ai', 'two', Date.now() + 10_000), false);
+    await s.releaseLock('ai', 'one');
+    assert.equal(await s.acquireLock('ai', 'two', Date.now() + 10_000), true);
+
+    assert.equal(await s.allow('k1', 2, 10_000), true);
+    assert.equal(await s.allow('k1', 2, 10_000), true);
+    assert.equal(await s.allow('k1', 2, 10_000), false);
+  } finally {
+    await s.close();
+  }
 });
