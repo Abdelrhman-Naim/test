@@ -56,10 +56,15 @@ export type PackageInput = Omit<InstalledPackage, 'ecosystem'> & {
 
 const transport: OsvTransport = async (url, options) => {
   const controller = new AbortController();
-  const onAbort = () => controller.abort();
+  const onAbort = () => controller.abort(options.signal?.reason);
   options.signal?.addEventListener('abort', onAbort, { once: true });
-  const timer = setTimeout(() => controller.abort(), OSV_TIMEOUT_MS);
-  timer.unref?.();
+  if (options.signal?.aborted) {
+    controller.abort(options.signal.reason);
+  }
+  const timer = controller.signal.aborted
+    ? undefined
+    : setTimeout(() => controller.abort(), OSV_TIMEOUT_MS);
+  timer?.unref?.();
 
   try {
     const r = await safeFetchPage(url, {
@@ -79,10 +84,20 @@ const transport: OsvTransport = async (url, options) => {
     }
     return data as Record<string, unknown>;
   } finally {
-    clearTimeout(timer);
+    if (timer) clearTimeout(timer);
     options.signal?.removeEventListener('abort', onAbort);
   }
 };
+
+export const osvTransport = transport;
+
+function markAborted(report: DependencyAudit) {
+  report.status = report.queried ? 'partial' : 'unavailable';
+  const message = 'توقف استعلام OSV أو انتهت ميزانيته.';
+  if (!report.errors.includes(message)) {
+    report.errors.push(message);
+  }
+}
 
 function collectAdvisoryCves(advisory: Pick<Advisory, 'id' | 'aliases'>): string[] {
   const candidates = [advisory.id, ...advisory.aliases];
@@ -143,10 +158,10 @@ export async function auditDependencies(
   }
 
   let details = 0;
+  let aborted = false;
   for (let offset = 0; offset < report.packages.length; offset += 50) {
     if (signal?.aborted) {
-      report.status = report.queried ? 'partial' : 'unavailable';
-      report.errors.push('توقف استعلام OSV أو انتهت ميزانيته.');
+      markAborted(report);
       break;
     }
     const batch = report.packages.slice(offset, offset + 50);
@@ -198,6 +213,12 @@ export async function auditDependencies(
           );
         }
         for (const entry of (record.vulns as unknown[] | undefined) ?? []) {
+          if (signal?.aborted) {
+            p.complete = false;
+            markAborted(report);
+            aborted = true;
+            break;
+          }
           const id =
             entry && typeof entry === 'object'
               ? (entry as { id?: unknown }).id
@@ -220,6 +241,12 @@ export async function auditDependencies(
                 { method: 'GET', signal }
               );
             } catch {
+              if (signal?.aborted) {
+                p.complete = false;
+                markAborted(report);
+                aborted = true;
+                break;
+              }
               report.status = 'partial';
             }
           } else {
@@ -306,13 +333,18 @@ export async function auditDependencies(
             break;
           }
         }
-        if (report.advisories.length >= 500) break;
+        if (aborted || report.advisories.length >= 500) break;
       }
+      if (aborted) break;
       if (report.advisories.length >= 500) {
         report.errors.push('بلغ حد عرض 500 نشرة؛ التغطية جزئية.');
         break;
       }
     } catch {
+      if (signal?.aborted) {
+        markAborted(report);
+        break;
+      }
       report.status = report.queried ? 'partial' : 'unavailable';
       report.errors.push(
         'تعذر الاتصال بـOSV أو قراءة استجابة صالحة؛ لا تُحسب الطلبات الفاشلة نجاحًا.'

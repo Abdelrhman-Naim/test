@@ -6,7 +6,7 @@ import {
   parseLockfile,
   parseManifest,
 } from '../src/lib/repository/dependencies';
-import { auditDependencies } from '../src/lib/repository/osv';
+import { auditDependencies, osvTransport } from '../src/lib/repository/osv';
 import { dependencyResults } from '../src/lib/repository/engine-results';
 import type { EpssTransport } from '../src/lib/intel/epss';
 
@@ -269,3 +269,87 @@ test('EPSS failure never fails the OSV dependency audit', async () => {
   assert.equal(report.advisories[0].epssScore, undefined);
   assert.equal(report.advisories[0].epssPercentile, undefined);
 });
+
+test('aborted AbortSignal stops OSV immediately and prevents further vulnerability detail fetches', async () => {
+  const packages = [
+    { name: 'django', version: '4.2.1', ecosystem: 'PyPI' as const, file: 'requirements.txt', line: 1 },
+  ];
+
+  // 1. Pre-aborted signal makes zero transport calls and returns 'unavailable'.
+  const preAborted = new AbortController();
+  preAborted.abort();
+  let preAbortedCalls = 0;
+  const preAbortedReport = await auditDependencies(
+    packages,
+    async () => {
+      preAbortedCalls++;
+      return { results: [{}] };
+    },
+    preAborted.signal
+  );
+  assert.equal(preAbortedCalls, 0);
+  assert.equal(preAbortedReport.status, 'unavailable');
+
+  // 2. Default osvTransport also rejects immediately on a pre-aborted signal without network access.
+  await assert.rejects(
+    osvTransport('https://api.osv.dev/v1/querybatch', {
+      method: 'POST',
+      body: '{}',
+      signal: preAborted.signal,
+    })
+  );
+
+  // 3. Mid-batch abort stops further detail fetches when multiple vulnerabilities are returned.
+  const midController = new AbortController();
+  const detailCalls: string[] = [];
+  const midReport = await auditDependencies(
+    packages,
+    async (url) => {
+      if (url.endsWith('querybatch')) {
+        return {
+          results: [
+            {
+              vulns: [
+                { id: 'PYSEC-2023-001' },
+                { id: 'PYSEC-2023-002' },
+                { id: 'PYSEC-2023-003' },
+                { id: 'PYSEC-2023-004' },
+              ],
+            },
+          ],
+        };
+      }
+      detailCalls.push(url);
+      midController.abort();
+      throw new Error('aborted');
+    },
+    midController.signal
+  );
+
+  assert.equal(detailCalls.length, 1);
+  assert.equal(midReport.status, 'partial');
+  assert.equal(midReport.packages[0]?.complete, false);
+
+  // 4. Signal aborted during querybatch response skips all detail fetches cleanly.
+  const batchAbortController = new AbortController();
+  let skippedDetailCalls = 0;
+  const batchAbortReport = await auditDependencies(
+    packages,
+    async (url) => {
+      if (url.endsWith('querybatch')) {
+        batchAbortController.abort();
+        return {
+          results: [{ vulns: [{ id: 'PYSEC-2023-001' }, { id: 'PYSEC-2023-002' }] }],
+        };
+      }
+      skippedDetailCalls++;
+      return {};
+    },
+    batchAbortController.signal
+  );
+
+  assert.equal(skippedDetailCalls, 0);
+  assert.equal(batchAbortReport.status, 'partial');
+  assert.equal(batchAbortReport.packages[0]?.complete, false);
+});
+
