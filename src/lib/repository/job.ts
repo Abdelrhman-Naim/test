@@ -1,7 +1,6 @@
 import {scanBundle,isBundlePath} from '../../../worker/checks/secrets/bundle';
 import {checkNextPublicMisuse} from '../../../worker/checks/secrets/nextPublic';
 import {addSecretResults} from '../secret-results';
-import {initialDeepStatus,runDeepScan} from '../deep-scan-service';
 import {normalizeLegacyResult} from '../findings-adapter';
 import {runAutomaticApiHttp,identityCapability,type ApiHttpTransport} from '../auto-api-http';
 import {mergeApiServices} from '../api-discovery';
@@ -17,11 +16,11 @@ import {redact} from '../redaction';
 import {GitHubReader,UnsupportedRepositoryFile,type Snapshot,type RepositoryFile} from './github';
 import {eligibleSource,analyzeSource} from './analyzer';
 type Reader={snapshot:(branch:string,signal?:AbortSignal)=>Promise<Snapshot>;blob:(file:RepositoryFile,signal?:AbortSignal)=>Promise<string>};
-export async function runRepositoryJob(store:Store,job:Scan,options:{reader?:Reader;maxFiles?:number;budgetMs?:number;requestMs?:number;pollMs?:number;osvTransport?:OsvTransport;runtimeCollect?:RuntimeCollector;apiTransport?:ApiTransport;apiHttpTransport?:ApiHttpTransport;deepScan?:()=>ReturnType<typeof runDeepScan>}={}){
+export async function runRepositoryJob(store:Store,job:Scan,options:{reader?:Reader;maxFiles?:number;budgetMs?:number;requestMs?:number;pollMs?:number;osvTransport?:OsvTransport;runtimeCollect?:RuntimeCollector;apiTransport?:ApiTransport;apiHttpTransport?:ApiHttpTransport}={}){
  const repo=job.repository;if(job.kind!=='repository'||!repo)throw new Error('المهمة ليست فحص مستودع');
  const maxFiles=Math.min(3000,Math.max(1,options.maxFiles??(Number(process.env.REPOSITORY_MAX_FILES)||1000))),maxBytes=20*1024*1024,budget=options.budgetMs??600000,started=Date.now(),base=`https://github.com/${repo.owner}/${repo.name}`;
  const installed:InstalledPackage[]=[],lockErrors:string[]=[];let lockCount=0,lockIncomplete=false;
- const result:ScanResult={deepTools:initialDeepStatus(),repository:{owner:repo.owner,name:repo.name,branch:repo.branch,commit:'',discovered:0,eligible:0,analyzed:0,excluded:0,failed:0,pending:0,bytes:0,truncated:false,maxFiles,maxBytes,files:[]},findings:[],services:[],coverage:[{id:'security',label:'أمان الكود',status:'partial',detail:'قواعد تحليل ثابت للمصادر المجموعة؛ دون تشغيل أو تحليل تدفق كامل أو اختبار API/RLS حي.'},{id:'technical',label:'إعدادات المشروع',status:'partial',detail:'قراءة إعدادات الحزم والمصادر؛ لا تثبيت أو بناء أو تشغيل.'},...(['seo','geo','performance','accessibility','ux'] as const).map(id=>({id,label:id,status:'not_run' as const,detail:'فحص المستودع لا يقيس الموقع المعروض أو تجربة المستخدم؛ استخدم فحص الرابط.'}))],pages:[],errors:[],scope:base,engine:'aegis-repository-security@0.12.0',capabilities:job.apiTests?[]:[identityCapability],apiDiscovery:{files:0,origins:0,excluded:0,limited:false},scoreVersion:SCORE_VERSION,checks:[],events:[]};
+ const result:ScanResult={repository:{owner:repo.owner,name:repo.name,branch:repo.branch,commit:'',discovered:0,eligible:0,analyzed:0,excluded:0,failed:0,pending:0,bytes:0,truncated:false,maxFiles,maxBytes,files:[]},findings:[],services:[],coverage:[{id:'security',label:'أمان الكود',status:'partial',detail:'قواعد تحليل ثابت للمصادر المجموعة؛ دون تشغيل أو تحليل تدفق كامل أو اختبار API/RLS حي.'},{id:'technical',label:'إعدادات المشروع',status:'partial',detail:'قراءة إعدادات الحزم والمصادر؛ لا تثبيت أو بناء أو تشغيل.'},...(['seo','geo','performance','accessibility','ux'] as const).map(id=>({id,label:id,status:'not_run' as const,detail:'فحص المستودع لا يقيس الموقع المعروض أو تجربة المستخدم؛ استخدم فحص الرابط.'}))],pages:[],errors:[],scope:base,engine:'aegis-repository-security@0.12.0',capabilities:job.apiTests?[]:[identityCapability],apiDiscovery:{files:0,origins:0,excluded:0,limited:false},scoreVersion:SCORE_VERSION,checks:[],events:[]};
  let eventId=0;const running=()=>store.isRunning(job.id),stats=result.repository!;
  const event=(phase:'discovery'|'fetch'|'analyze'|'complete',status:'running'|'done'|'warning',message:string,url?:string)=>{if(!running())return;result.events!.push({id:String(++eventId),at:Date.now(),phase,status,message:redact(message),...(url?{url:redact(url)}:{})});if(result.events!.length>300)result.events!.splice(0,result.events!.length-300);store.progress(job.id,redact(message),normalizeLegacyResult(result));};
  async function read<T>(fn:(signal:AbortSignal)=>Promise<T>):Promise<T>{
@@ -89,8 +88,6 @@ export async function runRepositoryJob(store:Store,job:Scan,options:{reader?:Rea
    const api=await runApiTests(store,job,AbortSignal.timeout(Math.max(1,budget-(Date.now()-started))),options.apiTransport,c=>{const index=result.checks!.findIndex(old=>old.id===c.id);if(index>=0)result.checks![index]=c;else result.checks!.push(c);event('analyze',c.status==='unavailable'?'warning':'done',c.title+': '+c.evidence,c.url);});
    result.findings.push(...api.findings);if(api.checks.some(c=>c.status==='unavailable'))partial=true;
   }
-  if(!running())return;
-  result.deepTools=await(options.deepScan?options.deepScan():runDeepScan({scanId:job.id,ownerId:job.owner_id,kind:'repo',target:base,branch:repo.branch,tools:[]},{running,privateRepo:repo.private,onProgress:state=>{result.deepTools=state;event('analyze','running','الأدوات العميقة: '+state.reason);}}));
   if(!running())return;
   event('complete','done',`انتهى تحليل المستودع: ${stats.analyzed} ملفات مفحوصة، ${stats.pending} لم تجمع.`,result.scope);
   if(running())store.finishScan(job.id,partial?'partial':'completed',normalizeLegacyResult(result));

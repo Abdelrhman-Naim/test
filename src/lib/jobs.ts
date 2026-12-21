@@ -1,6 +1,5 @@
 import {scanBundle} from '../../worker/checks/secrets/bundle';
 import {addSecretResults} from './secret-results';
-import {initialDeepStatus} from './deep-scan-service';
 import {normalizeLegacyResult} from './findings-adapter';
 import {runAutomaticApiHttp,identityCapability,type ApiHttpTransport} from './auto-api-http';
 import {mergeApiServices} from './api-discovery';
@@ -16,7 +15,7 @@ type FetchPage=(url:string,origin?:string,signal?:AbortSignal,progress?:(message
 export async function runJob(store:Store,job:Scan,fetchPage:FetchPage=(url,origin,signal,_progress,allowed)=>collectSafeHttp(url,origin,0,{signal,allowUrl:allowed}),delay=250,options:{budgetMs?:number;requestTimeoutMs?:number;fetchDiscovery?:FetchPage;apiHttpTransport?:ApiHttpTransport}={}){
  const project=store.ownedProject(job.owner_id,job.project_id);if(!project)return;
  const config=job.crawlOptions??resolveCrawlOptions({mode:'quick'}),budgetMs=options.budgetMs??config.maxDurationMs,max=config.maxPages;
- const result:ScanResult={deepTools:initialDeepStatus('url_execution_deferred_to_task4_and8'),findings:[],services:[],coverage:structuredClone(coverage),pages:[],errors:[],scope:redact(project.url),engine:'aegis-link-audit@0.12.0',capabilities:[identityCapability],apiDiscovery:{files:0,origins:0,excluded:0,limited:false},events:[],checks:[],scoreVersion:SCORE_VERSION,collection:{attempted:0,discovered:1,scriptAttempts:0,scriptSuccesses:0},crawl:{mode:config.mode,maxPages:max,maxDurationMs:budgetMs,remaining:1,skipped:0,failed:0,sitemaps:0,discoveryLimited:false,skippedSamples:[],discoveryWarnings:[]}};
+ const result:ScanResult={findings:[],services:[],coverage:structuredClone(coverage),pages:[],errors:[],scope:redact(project.url),engine:'aegis-link-audit@0.12.0',capabilities:[identityCapability],apiDiscovery:{files:0,origins:0,excluded:0,limited:false},events:[],checks:[],scoreVersion:SCORE_VERSION,collection:{attempted:0,discovered:1,scriptAttempts:0,scriptSuccesses:0},crawl:{mode:config.mode,maxPages:max,maxDurationMs:budgetMs,remaining:1,skipped:0,failed:0,sitemaps:0,discoveryLimited:false,skippedSamples:[],discoveryWarnings:[]}};
  function mergeDiscovery(out:ReturnType<typeof analyze>){const capped=mergeApiServices(result.services,out.services);result.apiDiscovery!.files+=out.apiDiscovery?.files??0;result.apiDiscovery!.excluded+=out.apiDiscovery?.excluded??0;result.apiDiscovery!.limited=result.apiDiscovery!.limited||capped||Boolean(out.apiDiscovery?.limited);result.apiDiscovery!.origins=result.services.filter(s=>/API|Supabase/i.test(s.type)).length;}
  const crawl=result.crawl!,origin=new URL(project.url).origin,started=Date.now(),queue:string[]=[],pending=new Set<string>(),discovered=new Set<string>(),visited=new Set<string>(),resources=new Set<string>();
  const inventoryLimit=Math.min(40000,Math.max(10000,max*4));let cursor=0,eventId=0,lastPersist=0;

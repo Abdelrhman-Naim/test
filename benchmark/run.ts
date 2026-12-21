@@ -1,6 +1,3 @@
-import {runLocalSecretTool} from '../services/scan-service/benchmark-local';
-import {initialDeepStatus} from '../src/lib/deep-scan-service';
-import {incomplete} from '../services/scan-service/protocol';
 import {readExpected,selectExpected} from './expected';
 import {createOsvTransport,type OsvMode} from './osv';
 import { inspectDockerTarget } from './docker';
@@ -45,7 +42,7 @@ export type TargetResult = {
 };
 export function reportScore(expected:ExpectedFinding[],actual:BenchmarkFinding[],unmeasured:string[]){const score:ReportScore=scoreRun(expected.filter(e=>!unmeasured.includes(e.category)),actual.filter(e=>!unmeasured.includes(e.category)));for(const [category,row] of Object.entries(score.byCategory))score.byCategory[category]={...row,recall:row.expected?row.recall:null,precision:row.actual?row.precision:null,status:row.expected||row.actual?'measured':'no_examples'};for(const category of unmeasured)score.byCategory[category]={expected:expected.filter(e=>e.category===category).length,actual:null,truePositives:null,falseNegatives:null,falsePositives:null,recall:null,precision:null,status:'unmeasured'};return score;}
 function expectedFor(name:string){return readExpected(name).findings;}
-export async function scanLocalTarget(name: string, osvMode:OsvMode = 'off', phase:'dev'|'final'='dev',secretTools=false): Promise<TargetResult> {
+export async function scanLocalTarget(name: string, osvMode:OsvMode = 'off', phase:'dev'|'final'='dev'): Promise<TargetResult> {
     assertBenchmarkMode();
     if(phase!=='final'&&(negativeHoldoutTargets as readonly string[]).includes(name))throw new Error('Negative holdout requires --final');
     const manifest=readExpected(name), allExpected=manifest.findings, expected=selectExpected(manifest,phase), definition = fixtureDefinition(name);
@@ -59,13 +56,12 @@ export async function scanLocalTarget(name: string, osvMode:OsvMode = 'off', pha
     store.queueScan(user.id, project.id, { kind: 'repository', dependencyAudit: osvMode!=='off' && name === 'seeded' });
     const job = store.claimJob()!, start = performance.now();
     try {
-        await runRepositoryJob(store, job, { reader: new LocalReader(root), requestMs: 5500, osvTransport:osv.fetch, apiHttpTransport: async () => { throw new Error('Benchmark blocks external API probing; no synthetic response supplied'); },...(secretTools?{deepScan:async()=>{const out=initialDeepStatus('benchmark_local_tools');for(const tool of ['gitleaks','trufflehog'] as const){const image=process.env['SCAN_IMAGE_'+tool.toUpperCase()];let r=incomplete(tool,'not_configured');if(image)try{r=await runLocalSecretTool(tool,root,{image});}catch{r=incomplete(tool,'benchmark_runtime_unavailable');}out.results[out.results.findIndex(x=>x.tool===tool)]=r;out.toolStatus[tool]=r.state==='ok'?'ok':'incomplete';}return out;}}:{deepScan:async()=>initialDeepStatus('benchmark_external_tools_not_requested')}) });
+        await runRepositoryJob(store, job, { reader: new LocalReader(root), requestMs: 5500, osvTransport:osv.fetch, apiHttpTransport: async () => { throw new Error('Benchmark blocks external API probing; no synthetic response supplied'); } });
         const scan = store.ownedScan(user.id, job.id)!, result = scan.result;
         if (!result || scan.status === 'failed')
             throw new Error('Local scanner failed');
         const actual = adaptFindings(result.findings), dependencyExpected = expected.some(e => e.category === 'dependency'), dependencyOk = result.dependencyAudit?.status === 'completed', unmeasured = dependencyExpected && !dependencyOk ? ['dependency'] : [];
-        if(secretTools&&(result.deepTools?.toolStatus.gitleaks!=='ok'||result.deepTools?.toolStatus.trufflehog!=='ok'))unmeasured.push('secret');
-        return { target: name, kind: 'repo', status: scan.status === 'completed' && unmeasured.length === 0 ? 'completed' : 'partial', durationMs: Math.round(performance.now() - start), expectedStatus: 'curated-local', expected, actual, metrics: reportScore(expected,actual,unmeasured), unmeasuredCategories: unmeasured, toolStatus: { 'custom-0.12.0': 'ok', osv: !dependencyExpected ? 'not_applicable' : dependencyOk ? 'ok' : osvMode!=='off' ? 'incomplete' : 'not_requested', 'git-history': secretTools?(result.deepTools?.toolStatus.gitleaks==='ok'&&result.deepTools?.toolStatus.trufflehog==='ok'?'ok':'incomplete'):'not_run_docker_tools_not_requested', 'external-api-probes': 'not_requested',...(secretTools?{'gitleaks':result.deepTools?.toolStatus.gitleaks??'incomplete','trufflehog':result.deepTools?.toolStatus.trufflehog??'incomplete'}:{}) }, sourceSnapshot: result.repository?.commit, osvMode, osvDiagnostics:osv.diagnostics, ...(unmeasured.length ? { reason: unmeasured.includes('secret') ? 'Requested secret tools incomplete; secret quality unmeasured. Inspect per-tool status.' : osvMode!=='off' ? 'OSV incomplete: '+JSON.stringify(osv.diagnostics.length?osv.diagnostics:result.dependencyAudit?.errors)+'; dependency quality unmeasured' : 'OSV not requested; dependency quality unmeasured' } : {}) };
+        return { target: name, kind: 'repo', status: scan.status === 'completed' && unmeasured.length === 0 ? 'completed' : 'partial', durationMs: Math.round(performance.now() - start), expectedStatus: 'curated-local', expected, actual, metrics: reportScore(expected,actual,unmeasured), unmeasuredCategories: unmeasured, toolStatus: { 'custom-0.12.0': 'ok', osv: !dependencyExpected ? 'not_applicable' : dependencyOk ? 'ok' : osvMode!=='off' ? 'incomplete' : 'not_requested', 'git-history': 'not_run_serverless', 'external-api-probes': 'not_requested' }, sourceSnapshot: result.repository?.commit, osvMode, osvDiagnostics:osv.diagnostics, ...(unmeasured.length ? { reason: osvMode!=='off' ? 'OSV incomplete: '+JSON.stringify(osv.diagnostics.length?osv.diagnostics:result.dependencyAudit?.errors)+'; dependency quality unmeasured' : 'OSV not requested; dependency quality unmeasured' } : {}) };
     }
     finally {
         store.close();rmSync(fixtureRun,{recursive:true,force:true});
@@ -110,7 +106,7 @@ export function summarize(results: TargetResult[]) {
 }
 export async function main(args = process.argv.slice(2)) {
     assertBenchmarkMode();
-    const allowed = new Set(['--target', '--output', '--osv-live','--osv-offline','--final','--secret-tools']);
+    const allowed = new Set(['--target', '--output', '--osv-live','--osv-offline','--final']);
     for (let i = 0; i < args.length; i++)
         if (args[i].startsWith('--') && !allowed.has(args[i]))
             throw new Error('Unknown benchmark option');
@@ -121,7 +117,7 @@ export async function main(args = process.argv.slice(2)) {
     if(args.includes('--osv-live')&&args.includes('--osv-offline'))throw new Error('Choose one OSV mode');
     const liveOsv = args.includes('--osv-live'), osvMode:OsvMode=liveOsv?'live':args.includes('--osv-offline')?'offline':'off', phase=args.includes('--final')?'final':'dev', selected = name === 'all' ? names.filter(n=>phase==='final'||!(negativeHoldoutTargets as readonly string[]).includes(n)) : [name], results: TargetResult[] = [];
     for (const name of selected) {
-        const result = localTargets.includes(name as typeof localTargets[number]) ? await scanLocalTarget(name, osvMode,phase,args.includes('--secret-tools')) : await scanDockerTarget(name as DockerTarget);
+        const result = localTargets.includes(name as typeof localTargets[number]) ? await scanLocalTarget(name, osvMode,phase) : await scanDockerTarget(name as DockerTarget);
         results.push(result);
         if(result.osvDiagnostics?.length)console.error(JSON.stringify({target:name,OSV:result.osvDiagnostics}));
         console.log(JSON.stringify({ target: result.target, status: result.status, durationMs: result.durationMs, reason: result.reason ?? null, falsePositives: result.metrics?.falsePositives ?? null }));
