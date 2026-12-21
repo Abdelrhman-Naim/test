@@ -68,7 +68,7 @@ async function sendValidated(target:ResolvedTarget,options:ResourceOptions):Prom
 }
 export async function safeFetchPage(input:string,options:ResourceOptions={}):Promise<HttpPage>{
  options.signal?.throwIfAborted();if(options.body&&Buffer.byteLength(options.body)>65536)throw new Error('حجم طلب الخدمة يتجاوز الحد');
- if(options.method==='POST'&&input!=='https://api.osv.dev/v1/querybatch')throw new Error('طلبات POST محصورة بخدمة OSV المعتمدة');
+ if(options.method==='POST'&&!['https://api.osv.dev/v1/querybatch','https://urlhaus-api.abuse.ch/v1/host/'].includes(input))throw new Error('طلبات POST محصورة بالخدمات المعتمدة');
  let current=input,headers=options.headers;for(let hop=0;hop<=3;hop++){
   const target=await resolveAndValidate(current,{signal:options.signal,resolver:options.resolver});
   if(options.origin&&target.url.origin!==options.origin)throw new SsrfBlockedError('إعادة توجيه أو طلب خارج النطاق المعتمد');
