@@ -1,15 +1,15 @@
-import { createClient, type Client, type Row, type Transaction } from '@libsql/client';
+import { createClient, type Client, type InStatement, type Row, type Transaction } from '@libsql/client';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { mkdirSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { fingerprint, normalizeLocation } from '../../packages/findings/dedupe';
+import { redactText } from '../../packages/findings/redact';
 import type { Finding as NormalizedFinding } from '../../packages/findings/schema';
 import { parseApiConfig, type ApiConfigInfo, type ApiConfigInput } from './api-tests';
 import { resolveCrawlOptions } from './crawler';
 import { legacyLocation } from './findings-adapter';
 import { validateTarget } from './network';
-import { redact } from './redaction';
 import { parseRepository, validBranch } from './repository/github';
 import { decryptToken, encryptToken, resolveEncryptionKey } from './repository/vault';
 import { getRuleSecurityMeta } from './security-metadata';
@@ -114,6 +114,22 @@ function safeJsonParse<T>(raw: string | undefined): T | undefined {
   return JSON.parse(raw) as T;
 }
 
+function redactValue<T>(value: T): T {
+  if (typeof value === 'string') return redactText(value) as T;
+  if (Array.isArray(value)) return value.map(redactValue) as T;
+  if (value && typeof value === 'object') {
+    return Object.fromEntries(
+      Object.entries(value).map(([k, v]) => [k, redactValue(v)])
+    ) as T;
+  }
+  return value;
+}
+
+function serializeSummary(result: ScanResult): string {
+  const { findings: _f, events: _e, ...summary } = result;
+  return JSON.stringify(redactValue(summary));
+}
+
 function computeFindingFingerprint(
   f: Finding,
   normalizedByKey: Map<string, NormalizedFinding>
@@ -121,7 +137,7 @@ function computeFindingFingerprint(
   if (f.fingerprint && /^[a-f0-9]{64}$/i.test(f.fingerprint)) {
     return f.fingerprint.toLowerCase();
   }
-  const redactedEvidence = redact(f.evidence);
+  const redactedEvidence = redactText(f.evidence);
   const location = normalizeLocation(legacyLocation(f));
   const lookupKey = JSON.stringify([f.rule, f.category, location, redactedEvidence]);
   const matched = normalizedByKey.get(lookupKey);
@@ -962,14 +978,14 @@ export class Store {
   async addDemo(owner: string, project: Project, result: ScanResult): Promise<Scan> {
     const id = randomUUID();
     const now = Date.now();
-    const { findings: _f, events: _e, ...summary } = result;
+    const summaryJson = serializeSummary(result);
 
     const tx = await this.db.transaction('write');
     try {
       await tx.execute({
         sql: `INSERT INTO scans (id, project_id, owner_id, kind, status, stage, schema_version, options_json, summary_json, created_at, updated_at, lease_until, error, is_demo)
               VALUES (?, ?, ?, 'url', 'completed', 'تقرير توضيحي', ?, NULL, ?, ?, ?, 0, NULL, 1)`,
-        args: [id, project.id, owner, SCHEMA_VERSION, JSON.stringify(summary), now, now],
+        args: [id, project.id, owner, SCHEMA_VERSION, summaryJson, now, now],
       });
       await this.syncScanOutputs(tx, id, project.id, owner, result);
       await tx.commit();
@@ -1009,12 +1025,12 @@ export class Store {
 
   async progress(id: string, stage: string, result: ScanResult): Promise<void> {
     const now = Date.now();
-    const { findings: _f, events: _e, ...summary } = result;
+    const summaryJson = serializeSummary(result);
     const tx = await this.db.transaction('write');
     try {
       const updateRes = await tx.execute({
         sql: "UPDATE scans SET stage = ?, summary_json = ?, updated_at = ?, lease_until = ? WHERE id = ? AND status IN ('queued', 'running')",
-        args: [redact(stage), JSON.stringify(summary), now, now + SCAN_LEASE_MS, id],
+        args: [redactText(stage), summaryJson, now, now + SCAN_LEASE_MS, id],
       });
       if (!updateRes.rowsAffected) {
         await tx.rollback();
@@ -1060,7 +1076,7 @@ export class Store {
           ? 'نتيجة جزئية'
           : 'تعذر جمع الأدلة';
     const now = Date.now();
-    const { findings: _f, events: _e, ...summary } = result;
+    const summaryJson = serializeSummary(result);
 
     const tx = await this.db.transaction('write');
     try {
@@ -1069,8 +1085,8 @@ export class Store {
         args: [
           status,
           stage,
-          JSON.stringify(summary),
-          error ? redact(error) : null,
+          summaryJson,
+          error ? redactText(error) : null,
           now,
           id,
         ],
@@ -1126,7 +1142,15 @@ export class Store {
       dedupedFindings.set(f.id, f);
     }
 
-    await tx.execute({ sql: 'DELETE FROM scan_findings WHERE scan_id = ?', args: [scanId] });
+    const dedupedEvents = new Map<string, { event: ScanEvent; seq: number }>();
+    (result.events ?? []).forEach((ev, idx) => {
+      dedupedEvents.set(ev.id, { event: ev, seq: idx });
+    });
+
+    const stmts: InStatement[] = [
+      { sql: 'DELETE FROM scan_findings WHERE scan_id = ?', args: [scanId] },
+    ];
+
     for (const f of dedupedFindings.values()) {
       const fp = computeFindingFingerprint(f, normalizedByKey);
       const meta = getRuleSecurityMeta(f.rule);
@@ -1135,7 +1159,7 @@ export class Store {
         : f.status === 'suppressed'
           ? 'suppressed'
           : 'open';
-      await tx.execute({
+      stmts.push({
         sql: `INSERT INTO scan_findings (
                 id, scan_id, project_id, owner_id, fingerprint, rule, category, severity,
                 confidence, cwe_id, owasp_category, title, description, attack_vector,
@@ -1157,13 +1181,13 @@ export class Store {
           f.title,
           f.description,
           f.attackVector ?? meta.attackVector.en,
-          redact(f.url),
+          redactText(f.url),
           f.file ?? null,
           f.line ?? null,
-          redact(f.evidence),
+          redactText(f.evidence),
           f.recommendation,
           JSON.stringify(f.checks ?? []),
-          f.security ? JSON.stringify(f.security) : null,
+          f.security ? JSON.stringify(redactValue(f.security)) : null,
           f.epssScore ?? null,
           f.epssPercentile ?? null,
           findingStatus,
@@ -1171,14 +1195,9 @@ export class Store {
       });
     }
 
-    const dedupedEvents = new Map<string, { event: ScanEvent; seq: number }>();
-    (result.events ?? []).forEach((ev, idx) => {
-      dedupedEvents.set(ev.id, { event: ev, seq: idx });
-    });
-
-    await tx.execute({ sql: 'DELETE FROM scan_events WHERE scan_id = ?', args: [scanId] });
+    stmts.push({ sql: 'DELETE FROM scan_events WHERE scan_id = ?', args: [scanId] });
     for (const { event: ev, seq } of dedupedEvents.values()) {
-      await tx.execute({
+      stmts.push({
         sql: `INSERT INTO scan_events (id, scan_id, seq, at, phase, status, message, url)
               VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
         args: [
@@ -1188,11 +1207,13 @@ export class Store {
           ev.at,
           ev.phase,
           ev.status,
-          redact(ev.message),
-          ev.url ? redact(ev.url) : null,
+          redactText(ev.message),
+          ev.url ? redactText(ev.url) : null,
         ],
       });
     }
+
+    await tx.batch(stmts);
   }
 
   async cancelScan(owner: string, id: string): Promise<boolean> {

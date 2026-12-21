@@ -2,6 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { Store } from '../src/lib/db.ts';
 import { hashPassword, verifyPassword } from '../src/lib/auth.ts';
+import { normalizeLegacyResult } from '../src/lib/findings-adapter.ts';
+import { redactText } from '../packages/findings/redact.ts';
 import type { ScanResult } from '../src/lib/types.ts';
 
 function sampleResult(overrides: Partial<ScanResult> = {}): ScanResult {
@@ -252,6 +254,85 @@ test('locks and rate limits behave atomically', async () => {
     assert.equal(await s.allow('k1', 2, 10_000), true);
     assert.equal(await s.allow('k1', 2, 10_000), true);
     assert.equal(await s.allow('k1', 2, 10_000), false);
+  } finally {
+    await s.close();
+  }
+});
+
+test('progress and finishScan redact summary_json fields and align redactText + fingerprints with findings-adapter', async () => {
+  const s = await Store.create(':memory:');
+  try {
+    const u = await s.createUser('redact@example.com', 'hash');
+    const p = await s.createProject(u.id, 'RedactApp', 'https://example.com/');
+    await s.verifyProject(u.id, p.id);
+
+    const rawStripeSecret = 'sk_live_1234567890abcdef1234';
+    const rawGithubSecret = 'github_pat_example_private_value123456789';
+
+    const rawFinding = {
+      id: 'finding-1',
+      rule: 'security.csp',
+      category: 'web_transport' as const,
+      severity: 'high' as const,
+      confidence: 'high' as const,
+      title: 'Exposed token in header',
+      description: 'Token leaked',
+      url: 'https://example.com/',
+      evidence: `Found secret ${rawStripeSecret}`,
+      recommendation: 'Remove secret',
+      checks: ['Verify response headers'],
+    };
+
+    const unredactedResult = sampleResult({
+      findings: [rawFinding],
+      errors: [`Fetch error with ${rawGithubSecret}`],
+      checks: [
+        {
+          id: 'security.csp|https://example.com/',
+          rule: 'security.csp',
+          category: 'web_transport',
+          status: 'fail',
+          weight: 2,
+          title: 'CSP',
+          url: 'https://example.com/',
+          evidence: `Leaked in check ${rawStripeSecret}`,
+          recommendation: 'Fix CSP',
+        },
+      ],
+    });
+
+    const scan = await s.queueScan(u.id, p.id, { mode: 'quick' });
+    await s.startScan(scan.id);
+    await s.progress(scan.id, `Stage ${rawStripeSecret}`, unredactedResult);
+
+    let row = await s.db.execute({
+      sql: 'SELECT stage, summary_json FROM scans WHERE id = ?',
+      args: [scan.id],
+    });
+    assert.ok(!String(row.rows[0].stage).includes(rawStripeSecret));
+    assert.ok(!String(row.rows[0].summary_json).includes(rawStripeSecret));
+    assert.ok(!String(row.rows[0].summary_json).includes(rawGithubSecret));
+    assert.ok(String(row.rows[0].summary_json).includes(redactText(rawStripeSecret)));
+    assert.ok(String(row.rows[0].summary_json).includes(redactText(rawGithubSecret)));
+
+    await s.finishScan(scan.id, 'completed', unredactedResult, `Err ${rawGithubSecret}`);
+
+    row = await s.db.execute({
+      sql: 'SELECT summary_json, error FROM scans WHERE id = ?',
+      args: [scan.id],
+    });
+    assert.ok(!String(row.rows[0].summary_json).includes(rawStripeSecret));
+    assert.ok(!String(row.rows[0].summary_json).includes(rawGithubSecret));
+    assert.ok(!String(row.rows[0].error).includes(rawGithubSecret));
+    assert.ok(String(row.rows[0].error).includes(redactText(rawGithubSecret)));
+
+    const hydrated = await s.ownedScan(u.id, scan.id);
+    const expectedNormalized = normalizeLegacyResult(unredactedResult);
+    assert.equal(hydrated?.result?.findings[0].evidence, expectedNormalized.findings[0].evidence);
+    assert.equal(
+      hydrated?.result?.findings[0].fingerprint,
+      expectedNormalized.normalizedFindings?.[0].fingerprint
+    );
   } finally {
     await s.close();
   }
