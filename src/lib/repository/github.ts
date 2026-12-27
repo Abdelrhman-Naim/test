@@ -28,9 +28,9 @@ export class GitHubReader{
   try{const data:unknown=JSON.parse(r.body);if(!data||typeof data!=='object'||Array.isArray(data))throw 0;return data as Record<string,unknown>;}catch{throw new HttpError(400,'استجابة GitHub غير صالحة');}
  }
  async info(signal?:AbortSignal){const r=await this.json('',signal);const branch=typeof r.default_branch==='string'?validBranch(r.default_branch):'';if(!branch)throw new HttpError(400,'المستودع فارغ أو لا يوجد فرع افتراضي');return {defaultBranch:branch,private:r.private===true};}
- async resolve(branch:string,signal?:AbortSignal){const r=await this.json('/commits/'+encodeURIComponent(validBranch(branch)),signal),tree=(r.commit as {tree?:{sha?:unknown}}|undefined)?.tree?.sha;if(typeof r.sha!=='string'||!shaPattern.test(r.sha)||typeof tree!=='string'||!shaPattern.test(tree))throw new Error('تعذر تثبيت نسخة commit من GitHub');return {commit:r.sha,tree};}
+ async resolve(branch:string,signal?:AbortSignal){const r=await this.json('/commits/'+encodeURIComponent(validBranch(branch)),signal,8*1024*1024),tree=(r.commit as {tree?:{sha?:unknown}}|undefined)?.tree?.sha;if(typeof r.sha!=='string'||!shaPattern.test(r.sha)||typeof tree!=='string'||!shaPattern.test(tree))throw new HttpError(400,'تعذر تثبيت نسخة commit من GitHub');return {commit:r.sha,tree};}
  async snapshot(branch:string,signal?:AbortSignal):Promise<Snapshot>{
-  const ref=await this.resolve(branch,signal),r=await this.json('/git/trees/'+ref.tree+'?recursive=1',signal);if(!Array.isArray(r.tree)||typeof r.truncated!=='boolean')throw new Error('قائمة ملفات GitHub غير صالحة');
+  const ref=await this.resolve(branch,signal),r=await this.json('/git/trees/'+ref.tree+'?recursive=1',signal,8*1024*1024);if(!Array.isArray(r.tree)||typeof r.truncated!=='boolean')throw new HttpError(400,'قائمة ملفات GitHub غير صالحة');
   const files:RepositoryFile[]=[];let excluded=0;
   for(const item of r.tree){if(!item||typeof item!=='object'){excluded++;continue;}const f=item as Record<string,unknown>;if(f.type==='tree')continue;
    if(f.type!=='blob'||!['100644','100755'].includes(String(f.mode))||typeof f.path!=='string'||f.path.length>1000||f.path.split('/').some(p=>p==='..'||p==='.'||!p)||f.path.startsWith('/')||/[\x00-\x1f\\]/.test(f.path)||typeof f.sha!=='string'||!shaPattern.test(f.sha)||!Number.isSafeInteger(f.size)||Number(f.size)<0){excluded++;continue;}
@@ -39,4 +39,14 @@ export class GitHubReader{
   return {...ref,files,truncated:r.truncated,excluded};
  }
  async blob(file:RepositoryFile,signal?:AbortSignal){if(!shaPattern.test(file.sha)||file.size>(isSupportedManifest(file.path)?4*1024*1024:isBundlePath(file.path)?2*1024*1024:256*1024))throw new Error('الملف يتجاوز حد 256KiB');const r=await this.json('/git/blobs/'+file.sha,signal,8*1024*1024);if(r.encoding!=='base64'||typeof r.content!=='string'||r.content.length>6*1024*1024)throw new Error('ملف GitHub ليس نصًا ضمن الحد المدعوم');const bytes=Buffer.from(r.content,'base64');if(bytes.length>(isSupportedManifest(file.path)?4*1024*1024:isBundlePath(file.path)?2*1024*1024:256*1024)||bytes.length!==file.size )throw new Error('حجم الملف لا يطابق النسخة المثبتة');if(bytes.includes(0))throw new UnsupportedRepositoryFile();const actual=createHash(file.sha.length===40?'sha1':'sha256').update('blob '+bytes.length+'\0').update(bytes).digest('hex');if(actual.toLowerCase()!==file.sha.toLowerCase())throw new Error('محتوى الملف لا يطابق SHA المثبت');try{return new TextDecoder('utf-8',{fatal:true}).decode(bytes);}catch{throw new UnsupportedRepositoryFile();}}
+}
+
+export function mapGitHubRequestError(err:unknown):HttpError{
+ if(err instanceof HttpError)return err;
+ const name=err&&typeof err==='object'&&'name'in err?String((err as {name?:unknown}).name):'';
+ const msg=err instanceof Error?err.message:String(err??'');
+ if(name==='TimeoutError'||name==='AbortError'||/مهلة|أُلغي/.test(msg)){
+  return new HttpError(504,'انتهت مهلة الاتصال بـ GitHub؛ حاول مرة أخرى');
+ }
+ return new HttpError(502,'تعذر الاتصال بـ GitHub للتحقق من المستودع؛ حاول مجددًا');
 }

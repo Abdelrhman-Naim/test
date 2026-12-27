@@ -1,5 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
+import {HttpError} from '../src/lib/errors';
 import {parseRepository,GitHubReader} from '../src/lib/repository/github';
 import {encryptToken,decryptToken} from '../src/lib/repository/vault';
 import {analyzeSource,eligibleSource} from '../src/lib/repository/analyzer';
@@ -60,4 +61,14 @@ test('GitHub blob size allowance covers every supported manifest, not other file
  assert.equal((await mk('poetry.lock',big)).length,big);
  assert.equal((await mk('requirements.txt',big)).length,big);
  await assert.rejects(mk('src/big.ts',big));
+});
+
+test('GitHubReader.resolve allows large commit payloads up to 8MiB and throws HttpError(400) on malformed commit data',async()=>{
+ let seenMax:number|undefined;
+ const reader=new GitHubReader({owner:'acme',name:'course'},'',async(url,opts)=>{
+  seenMax=opts.maxResponseBytes;
+  return {url,status:200,headers:{},body:JSON.stringify({sha:'not-a-sha',commit:{tree:{sha:'bad'}}}),bytes:1,elapsedMs:1};
+ });
+ await assert.rejects(reader.resolve('main'),(err:unknown)=>err instanceof HttpError&&err.status===400);
+ assert.equal(seenMax,8*1024*1024);
 });

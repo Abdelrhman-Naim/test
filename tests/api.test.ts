@@ -236,6 +236,16 @@ test('modular route integration: auth, CSRF, rate-limit, after(), status, suppre
       400
     );
 
+    const signalReq = makeReq(`projects/${projectId}/repository`, 'POST', {
+      url: 'https://github.com/acme/course',
+      authorized: true,
+    });
+    Object.defineProperty(signalReq, 'signal', {
+      value: { aborted: true, addEventListener() {}, removeEventListener() {} },
+    });
+    const signalRes = await postRepo(signalReq, { params: Promise.resolve({ id: projectId }) });
+    assert.equal(signalRes.status, 504);
+
     const link = await store.linkRepository(
       p.data.project.owner_id,
       projectId,
@@ -799,4 +809,14 @@ test('errorResponse keeps HttpError/ZodError statuses and returns 500 with gener
   const body = (await driverRes.json()) as { error: string };
   assert.ok(!body.error.includes('SQLITE_ERROR'));
   assert.ok(!body.error.includes('secretpass'));
+});
+
+test('mapGitHubRequestError classifies timeouts and upstream network failures without HTTP 500', async () => {
+  const { mapGitHubRequestError } = await import('../src/lib/repository/github.ts');
+  const timeoutMapped = mapGitHubRequestError(new DOMException('timed out', 'TimeoutError'));
+  assert.equal(timeoutMapped.status, 504);
+  const abortMapped = mapGitHubRequestError(new DOMException('aborted', 'AbortError'));
+  assert.equal(abortMapped.status, 504);
+  const networkMapped = mapGitHubRequestError(new Error('socket hang up'));
+  assert.equal(networkMapped.status, 502);
 });

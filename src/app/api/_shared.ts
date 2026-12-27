@@ -286,6 +286,8 @@ export function errorResponse(e: unknown): NextResponse {
   if (e instanceof z.ZodError) {
     return NextResponse.json({ error: 'مدخلات غير صالحة' }, { status: 400 });
   }
+  const detail = e instanceof Error ? `${e.name}: ${e.message}` : String(e);
+  console.error('[api-500]', scrubText(detail).slice(0, 300));
   return NextResponse.json({ error: 'تعذر تنفيذ الطلب' }, { status: 500 });
 }
 

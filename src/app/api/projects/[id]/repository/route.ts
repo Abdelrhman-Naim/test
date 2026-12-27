@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
 import { getStore } from '@/lib/db';
-import { GitHubReader, parseRepository } from '@/lib/repository/github';
+import { GitHubReader, mapGitHubRequestError, parseRepository } from '@/lib/repository/github';
 import { credentialOriginAllowed } from '@/lib/repository/vault';
 import {
   fail,
@@ -61,10 +61,40 @@ export async function POST(
 
     const target = parseRepository(input.url);
     const reader = new GitHubReader(target, input.token ?? '');
-    const signal = AbortSignal.any([req.signal, AbortSignal.timeout(20000)]);
-    const info = await reader.info(signal);
-    const branch = input.branch || info.defaultBranch;
-    await reader.resolve(branch, signal);
+    const controller = new AbortController();
+    const reqSignal = req.signal as
+      | {
+          aborted?: boolean;
+          reason?: unknown;
+          addEventListener?: (type: string, cb: () => void, opts?: { once?: boolean }) => void;
+          removeEventListener?: (type: string, cb: () => void) => void;
+        }
+      | undefined;
+    const onAbort = () => controller.abort(reqSignal?.reason);
+    if (reqSignal?.aborted) {
+      controller.abort(reqSignal.reason);
+    } else if (typeof reqSignal?.addEventListener === 'function') {
+      reqSignal.addEventListener('abort', onAbort, { once: true });
+    }
+    const timer = setTimeout(
+      () => controller.abort(new DOMException('GitHub verification timed out', 'TimeoutError')),
+      20000
+    );
+
+    let info: { defaultBranch: string; private: boolean };
+    let branch: string;
+    try {
+      info = await reader.info(controller.signal);
+      branch = input.branch || info.defaultBranch;
+      await reader.resolve(branch, controller.signal);
+    } catch (err) {
+      throw mapGitHubRequestError(err);
+    } finally {
+      clearTimeout(timer);
+      if (typeof reqSignal?.removeEventListener === 'function') {
+        reqSignal.removeEventListener('abort', onAbort);
+      }
+    }
 
     const repository = await store.linkRepository(
       owner,
