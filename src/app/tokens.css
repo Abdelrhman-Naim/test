@@ -1,0 +1,119 @@
+/* Kestrel Design System — Precision Security Bench Tokens */
+
+:root {
+  color-scheme: light;
+  --bg: #f5f4f0;
+  --surface: #ffffff;
+  --surface-2: #eceae4;
+  --surface-alt: #eceae4;
+  --rail-bg: #111418;
+  --rail-ink: #c2c9d1;
+  --rail-muted: #7f8994;
+  --rail-line: #232a33;
+  --line: #ddd9cf;
+  --line-strong: #c6c0b3;
+  --ink: #14171a;
+  --muted: #5c636a;
+  --accent: #b37200;
+  --accent-hover: #966000;
+  --accent-solid: #b37200;
+  --accent-ink: #ffffff;
+  --accent-soft: rgba(179, 114, 0, 0.1);
+  --green: #b37200;
+  --navy: #111418;
+  --mint: rgba(179, 114, 0, 0.12);
+  --soft: rgba(179, 114, 0, 0.08);
+  --danger: #c9343a;
+  --danger-soft: rgba(201, 52, 58, 0.09);
+  --warn: #a36800;
+  --warning: #a36800;
+  --warning-bg: rgba(163, 104, 0, 0.09);
+  --ok: #1e7e34;
+  --ok-soft: rgba(30, 126, 52, 0.09);
+  --info: #1d63b8;
+  --info-soft: rgba(29, 99, 184, 0.09);
+  --radius-xs: 2px;
+  --radius-sm: 4px;
+  --radius-md: 4px;
+  --shadow: 0 1px 0 rgba(20, 23, 26, 0.04);
+  --shadow-modal: 0 24px 64px rgba(12, 14, 16, 0.24);
+  --font: var(--font-display, 'Space Grotesk'), var(--font-arabic, 'IBM Plex Sans Arabic'), system-ui, sans-serif;
+  --font-code: var(--font-mono, 'JetBrains Mono'), 'SFMono-Regular', Consolas, monospace;
+}
+
+:root[data-theme='dark'] {
+  color-scheme: dark;
+  --bg: #0c0e10;
+  --surface: #121519;
+  --surface-2: #181c22;
+  --surface-alt: #181c22;
+  --rail-bg: #090b0d;
+  --rail-ink: #cdd4dc;
+  --rail-muted: #7b8591;
+  --rail-line: #1f252d;
+  --line: #232a33;
+  --line-strong: #323c48;
+  --ink: #edeff2;
+  --muted: #8e98a4;
+  --accent: #e5a00d;
+  --accent-hover: #f2b42e;
+  --accent-solid: #e5a00d;
+  --accent-ink: #0c0e10;
+  --accent-soft: rgba(229, 160, 13, 0.12);
+  --green: #e5a00d;
+  --navy: #090b0d;
+  --mint: rgba(229, 160, 13, 0.16);
+  --soft: rgba(229, 160, 13, 0.1);
+  --danger: #e5484d;
+  --danger-soft: rgba(229, 72, 77, 0.12);
+  --warn: #f0b429;
+  --warning: #f0b429;
+  --warning-bg: rgba(240, 180, 41, 0.1);
+  --ok: #3fb950;
+  --ok-soft: rgba(63, 185, 80, 0.12);
+  --info: #58a6ff;
+  --info-soft: rgba(88, 166, 255, 0.12);
+  --shadow: none;
+  --shadow-modal: 0 28px 80px rgba(0, 0, 0, 0.65);
+}
+
+:root[lang='ar'],
+[dir='rtl'] {
+  --font: var(--font-arabic, 'IBM Plex Sans Arabic'), var(--font-display, 'Space Grotesk'), Tahoma, sans-serif;
+}
+
+/* Signature Kestrel differentiation anchor: calibrated reticle corner ticks */
+.k-reticle {
+  position: relative;
+}
+
+.k-reticle::before,
+.k-reticle::after {
+  content: '';
+  position: absolute;
+  inset: -1px;
+  pointer-events: none;
+  background-repeat: no-repeat;
+  background-size: 9px 1px, 1px 9px;
+}
+
+.k-reticle::before {
+  background-image:
+    linear-gradient(var(--line-strong), var(--line-strong)),
+    linear-gradient(var(--line-strong), var(--line-strong));
+  background-position: top left, top left;
+}
+
+.k-reticle::after {
+  background-image:
+    linear-gradient(var(--line-strong), var(--line-strong)),
+    linear-gradient(var(--line-strong), var(--line-strong));
+  background-position: bottom right, bottom right;
+}
+
+.k-reticle-accent::before,
+.k-reticle-accent::after {
+  background-image:
+    linear-gradient(var(--accent), var(--accent)),
+    linear-gradient(var(--accent), var(--accent));
+}

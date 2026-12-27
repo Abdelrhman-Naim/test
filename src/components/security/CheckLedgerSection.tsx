@@ -119,7 +119,7 @@ export default function CheckLedgerSection({ checks }: CheckLedgerSectionProps) 
           onClick={() =>
             triggerFileDownload(
               JSON.stringify({ total: checks.length, checks }, null, 2),
-              'aegis-check-ledger.json',
+              'kestrel-check-ledger.json',
               'application/json;charset=utf-8',
             )
           }

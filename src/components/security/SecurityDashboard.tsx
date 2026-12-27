@@ -9,6 +9,7 @@ import type { Finding, Scan, ScanResult } from '@/lib/types';
 import CheckLedgerSection from './CheckLedgerSection';
 import IntelAndDepsSection from './IntelAndDepsSection';
 import IssuesAndFixesSection from './IssuesAndFixesSection';
+import ScanDiffCard from './ScanDiffCard';
 import ScoreOverviewSection from './ScoreOverviewSection';
 
 // 2. Config / Constants
@@ -159,6 +160,14 @@ export default function SecurityDashboard({
             onRescan={onRescan}
           />
           <OverviewIntelStrip result={result} onOpenIntel={() => setSubView('intel')} />
+          {previousScan && (
+            <ScanDiffCard
+              current={scan}
+              previous={previousScan}
+              lang={lang}
+              onSelectFinding={onSelectFinding}
+            />
+          )}
         </>
       )}
 

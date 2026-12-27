@@ -1,8 +1,23 @@
 'use client';
 
 // 1. Imports
-import { FileSearch, GitBranch, Globe, Play, Plus, ShieldCheck, Trash2 } from 'lucide-react';
+import { useState } from 'react';
+import {
+  Award,
+  CalendarClock,
+  Check,
+  Copy,
+  FileSearch,
+  GitBranch,
+  Globe,
+  Play,
+  Plus,
+  ShieldCheck,
+  Trash2,
+} from 'lucide-react';
+import TrendSparkline, { buildTrendPoints } from '@/components/shared/TrendSparkline';
 import { formatDate } from '@/components/shared/ui-helpers';
+import { api } from '@/lib/client-api';
 import { useI18n } from '@/lib/i18n';
 import type { Project, Scan } from '@/lib/types';
 
@@ -13,6 +28,7 @@ const EMPTY_COUNT = 0;
 export type ProjectsViewProps = {
   projects: Project[];
   scans: Scan[];
+  preview?: boolean;
   onVerify: (project: Project) => void;
   onNewScan: (project: Project) => void;
   onOpenRepos: () => void;
@@ -28,29 +44,76 @@ function countProjectScans(scans: Scan[], projectId: string): number {
 // 5. Sub-components
 function ProjectCard({
   project,
-  scansCount,
+  scans,
   lang,
+  preview,
   onVerify,
   onNewScan,
   onOpenRepos,
   onDeleteProject,
 }: {
   project: Project;
-  scansCount: number;
+  scans: Scan[];
   lang: 'en' | 'ar';
+  preview?: boolean;
   onVerify: () => void;
   onNewScan: () => void;
   onOpenRepos: () => void;
   onDeleteProject: () => void;
 }) {
   const { t } = useI18n();
+  const isAr = lang === 'ar';
   const isVerified = project.verified_until > Date.now();
+  const scansCount = countProjectScans(scans, project.id);
+  const trendPoints = buildTrendPoints(scans, project.id);
+
+  const [badgeMsg, setBadgeMsg] = useState('');
+  const [badgeBusy, setBadgeBusy] = useState(false);
+  const [schedMsg, setSchedMsg] = useState('');
+  const [schedBusy, setSchedBusy] = useState(false);
+
+  async function toggleBadge() {
+    if (preview) return;
+    setBadgeBusy(true);
+    try {
+      const res = await api<{ badge: { token: string; enabled: boolean } }>(
+        `projects/${project.id}/badge`,
+        'POST',
+        { enabled: true },
+      );
+      const url = `${window.location.origin}/api/badge/${res.badge.token}`;
+      const md = `![Kestrel Security](${url})`;
+      await navigator.clipboard?.writeText(md).catch(() => {});
+      setBadgeMsg(isAr ? 'تم نسخ شارة README' : 'Badge Markdown copied');
+    } catch {
+      setBadgeMsg(isAr ? 'تعذر إنشاء الشارة' : 'Failed to create badge');
+    } finally {
+      setBadgeBusy(false);
+    }
+  }
+
+  async function enableSchedule() {
+    if (preview) return;
+    setSchedBusy(true);
+    try {
+      await api(`projects/${project.id}/schedule`, 'POST', {
+        kind: 'url',
+        cadence: 'weekly',
+        enabled: true,
+      });
+      setSchedMsg(isAr ? 'فحص أسبوعي مفعّل' : 'Weekly scan scheduled');
+    } catch {
+      setSchedMsg(isAr ? 'تعذر التفعيل' : 'Schedule failed');
+    } finally {
+      setSchedBusy(false);
+    }
+  }
 
   return (
-    <article className="project-card">
+    <article className="project-card k-reticle">
       <div className="project-top">
         <span className="project-icon">
-          <Globe size={24} />
+          <Globe size={22} />
         </span>
         <span className={isVerified ? 'status complete' : 'status pending'}>
           {isVerified ? t.projects.verified : t.projects.pendingVerification}
@@ -60,12 +123,34 @@ function ProjectCard({
       <p className="project-url" dir="ltr">
         {project.url}
       </p>
+
+      {trendPoints.length > 0 && (
+        <div className="k-project-trend">
+          <TrendSparkline points={trendPoints} label={project.name} />
+        </div>
+      )}
+
       <div className="project-meta">
         <span>
           <FileSearch size={15} /> {scansCount} {t.projects.scansCount}
         </span>
         <small>{formatDate(project.created_at, lang)}</small>
       </div>
+
+      {!preview && (
+        <div className="k-project-extras">
+          <button type="button" className="k-mini-btn" disabled={badgeBusy} onClick={() => void toggleBadge()}>
+            {badgeMsg ? <Check size={13} /> : <Award size={13} />}
+            {badgeMsg || (isAr ? 'شارة README' : 'README Badge')}
+            {!badgeMsg && <Copy size={11} />}
+          </button>
+          <button type="button" className="k-mini-btn" disabled={schedBusy} onClick={() => void enableSchedule()}>
+            <CalendarClock size={13} />
+            {schedMsg || (isAr ? 'جدولة أسبوعية' : 'Weekly Cron')}
+          </button>
+        </div>
+      )}
+
       <div className="project-actions">
         <button type="button" className="secondary" onClick={onOpenRepos}>
           <GitBranch size={15} /> {t.projects.linkGithub}
@@ -95,6 +180,7 @@ function ProjectCard({
 export default function ProjectsView({
   projects,
   scans,
+  preview,
   onVerify,
   onNewScan,
   onOpenRepos,
@@ -109,8 +195,9 @@ export default function ProjectsView({
         <ProjectCard
           key={p.id}
           project={p}
-          scansCount={countProjectScans(scans, p.id)}
+          scans={scans}
           lang={lang}
+          preview={preview}
           onVerify={() => onVerify(p)}
           onNewScan={() => onNewScan(p)}
           onOpenRepos={onOpenRepos}

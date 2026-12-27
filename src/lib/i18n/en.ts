@@ -2,10 +2,10 @@ import type { Dictionary } from './types';
 
 export const en: Dictionary = {
   common: {
-    appName: 'Aegis Audit',
-    brandPrefix: 'aegis',
-    brandSuffix: 'audit',
-    tagline: 'From evidence to remediation',
+    appName: 'Kestrel',
+    brandPrefix: 'kestrel',
+    brandSuffix: '.sec',
+    tagline: 'Precision security bench',
     beta: 'BETA',
     loadingWorkspace: 'Preparing your security workspace…',
     closeDialog: 'Close dialog',
@@ -96,7 +96,7 @@ export const en: Dictionary = {
       'verify controls before deploy',
     ],
     pills: ['Verified ownership', 'Security-only scope', 'CWE & OWASP mapped'],
-    releaseFooter: 'AEGIS AUDIT · SERVERLESS SECURITY RELEASE 0.12',
+    releaseFooter: 'KESTREL · SERVERLESS SECURITY BENCH 0.12',
     ariaLabel: 'Sign in and registration',
     badge: 'Developer Security Preview',
     registerHeading: 'Start with verified security.',
@@ -143,7 +143,7 @@ export const en: Dictionary = {
     engineReadyTitle: 'Serverless security scanner ready',
     engineOfflineTitle: 'Scanner runtime unavailable',
     engineOfflineDetail: 'Verify server health or try again shortly.',
-    footerBrand: 'AEGIS AUDIT · SECURITY-ONLY PLATFORM',
+    footerBrand: 'KESTREL · PRECISION SECURITY BENCH',
     footerNote: 'Evidence first. Human verification required.',
     nav: {
       projects: 'Projects',

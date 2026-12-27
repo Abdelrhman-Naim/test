@@ -252,7 +252,7 @@ export default function IssuesAndFixesSection({
             onClick={() =>
               triggerFileDownload(
                 buildJsonExport(scan),
-                `aegis-${scan.id.slice(0, 8)}.json`,
+                `kestrel-${scan.id.slice(0, 8)}.json`,
                 'application/json;charset=utf-8',
               )
             }
@@ -265,7 +265,7 @@ export default function IssuesAndFixesSection({
             onClick={() =>
               triggerFileDownload(
                 buildSarifExport(scan),
-                `aegis-${scan.id.slice(0, 8)}.sarif.json`,
+                `kestrel-${scan.id.slice(0, 8)}.sarif.json`,
                 'application/sarif+json;charset=utf-8',
               )
             }
@@ -434,7 +434,7 @@ export default function IssuesAndFixesSection({
               type="button"
               className="secondary"
               onClick={() =>
-                triggerFileDownload(bundlePrompt, `aegis-fix-prompt-${scan.id.slice(0, 8)}.md`)
+                triggerFileDownload(bundlePrompt, `kestrel-fix-prompt-${scan.id.slice(0, 8)}.md`)
               }
             >
               <Download size={15} /> {t.common.download}

@@ -758,7 +758,7 @@ test('modular route integration: auth, CSRF, rate-limit, after(), status, suppre
 });
 
 test('activeAiStatus returns Ollama only when OLLAMA_BASE_URL is set, otherwise template-fallback', () => {
-  const keys = ['GEMINI_API_KEY', 'GROQ_API_KEY', 'OLLAMA_BASE_URL', 'OLLAMA_MODEL'] as const;
+  const keys = ['GEMINI_API_KEY', 'GROQ_API_KEY', 'OLLAMA_BASE_URL', 'OLLAMA_MODEL', 'URLHAUS_AUTH_KEY'] as const;
   const saved = Object.fromEntries(keys.map((k) => [k, process.env[k]]));
   try {
     for (const k of keys) delete process.env[k];
@@ -767,6 +767,7 @@ test('activeAiStatus returns Ollama only when OLLAMA_BASE_URL is set, otherwise 
       model: 'deterministic',
       vision: false,
       patch: false,
+      configured: { gemini: false, groq: false, ollama: false, urlhaus: false },
     });
 
     process.env.OLLAMA_BASE_URL = 'https://ollama.example.test';
@@ -775,6 +776,7 @@ test('activeAiStatus returns Ollama only when OLLAMA_BASE_URL is set, otherwise 
       model: 'qwen2.5:1.5b',
       vision: false,
       patch: false,
+      configured: { gemini: false, groq: false, ollama: true, urlhaus: false },
     });
 
     process.env.OLLAMA_MODEL = 'llama3.2';
@@ -783,6 +785,7 @@ test('activeAiStatus returns Ollama only when OLLAMA_BASE_URL is set, otherwise 
       model: 'llama3.2',
       vision: false,
       patch: false,
+      configured: { gemini: false, groq: false, ollama: true, urlhaus: false },
     });
   } finally {
     for (const k of keys) {

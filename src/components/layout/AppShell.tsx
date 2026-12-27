@@ -23,6 +23,7 @@ import {
   ShieldCheck,
   X,
 } from 'lucide-react';
+import { KestrelMark } from '@/components/shared/KestrelMark';
 import { DirectionArrow } from '@/components/shared/ui-helpers';
 import ThemeToggle from '@/components/theme-toggle';
 import { useI18n, type AppTab } from '@/lib/i18n';
@@ -54,6 +55,7 @@ export type AppShellProps = {
   onAddProject: () => void;
   onNewScan: () => void;
   onLogout: () => void;
+  onOpenPalette?: () => void;
   activeScan?: { projectName: string; stage: string };
   children: React.ReactNode;
 };
@@ -74,7 +76,7 @@ export function BrandLogo() {
   return (
     <div className="brand">
       <span className="brand-icon">
-        <ScanLine size={25} />
+        <KestrelMark size={24} />
       </span>
       <div>
         <b dir="ltr">
@@ -190,10 +192,12 @@ function TopBar({
   tab,
   workerOnline,
   preview,
+  onOpenPalette,
 }: {
   tab: AppTab;
   workerOnline: boolean;
   preview: boolean;
+  onOpenPalette?: () => void;
 }) {
   const { t, dir } = useI18n();
   const workerText = getWorkerBadgeLabel(preview, workerOnline, t.shell);
@@ -210,9 +214,21 @@ function TopBar({
           <i />
           {workerText}
         </span>
-        <span className="keycap">
-          <Command size={12} /> BETA 0.12
-        </span>
+        {onOpenPalette ? (
+          <button
+            type="button"
+            className="keycap"
+            onClick={onOpenPalette}
+            aria-label="Open command palette"
+            title="Ctrl+K / ⌘K"
+          >
+            <Command size={12} /> K
+          </button>
+        ) : (
+          <span className="keycap">
+            <Command size={12} /> BETA 0.12
+          </span>
+        )}
         {preview && (
           <a className="text-button" href="/">
             {t.common.createAccount}
@@ -280,6 +296,7 @@ export default function AppShell({
   onAddProject,
   onNewScan,
   onLogout,
+  onOpenPalette,
   activeScan,
   children,
 }: AppShellProps) {
@@ -298,7 +315,12 @@ export default function AppShell({
         onLogout={onLogout}
       />
       <div className="main-shell">
-        <TopBar tab={tab} workerOnline={workerOnline} preview={preview} />
+        <TopBar
+          tab={tab}
+          workerOnline={workerOnline}
+          preview={preview}
+          onOpenPalette={onOpenPalette}
+        />
         <main className="content">
           <div className="page-heading">
             <div>

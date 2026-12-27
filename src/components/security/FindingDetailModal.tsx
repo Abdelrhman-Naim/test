@@ -17,7 +17,7 @@ import {
 import Modal from '@/components/modal';
 import { explainFinding, generatePrompt, type ExplainFindingResponse } from '@/lib/client-api';
 import { useI18n, type Lang } from '@/lib/i18n';
-import { remediationPrompt } from '@/lib/prompts';
+import { remediationPrompt, buildTargetedPrompt, type PromptTarget } from '@/lib/prompts';
 import { getRuleSecurityMeta } from '@/lib/security-metadata';
 import type { Finding, SecurityDetail } from '@/lib/types';
 
@@ -206,6 +206,7 @@ export default function FindingDetailModal({
   const [localBusy, setLocalBusy] = useState('');
   const [localError, setLocalError] = useState('');
   const [suppressReason, setSuppressReason] = useState('');
+  const [promptTarget, setPromptTarget] = useState<PromptTarget>('generic');
 
   const meta = resolveSecurityMeta(finding, lang);
   const epssText = formatEpssValue(
@@ -217,8 +218,13 @@ export default function FindingDetailModal({
   const categoryLabel = t.categories[finding.category]?.label ?? finding.category;
   const activeBusy = localBusy || busy;
 
-  async function handleGeneratePrompt() {
+  async function handleGeneratePrompt(overrideTarget?: PromptTarget) {
+    const chosen = overrideTarget ?? promptTarget;
     setLocalError('');
+    if (chosen !== 'generic') {
+      setPrompt(buildTargetedPrompt([finding], { target: chosen, lang }));
+      return;
+    }
     if (preview) {
       const next = remediationPrompt(finding, lang);
       setPrompt(next);
@@ -290,7 +296,7 @@ export default function FindingDetailModal({
       <h3>{t.findingModal.whatWeFound}</h3>
       <p>{finding.description}</p>
 
-      <div className="evidence">
+      <div className="evidence k-reticle">
         <span>
           <Terminal size={15} /> {t.findingModal.evidenceLabel}
         </span>
@@ -336,6 +342,22 @@ export default function FindingDetailModal({
         onReason={setSuppressReason}
         onToggle={() => void handleSuppressClick()}
       />
+
+      <div className="k-studio-targets" role="group" aria-label={lang === 'ar' ? 'اختر أداة الذكاء الاصطناعي' : 'Prompt target IDE'}>
+        {(['generic', 'cursor', 'claude-code', 'codex', 'copilot'] as PromptTarget[]).map((tgt) => (
+          <button
+            key={tgt}
+            type="button"
+            className={promptTarget === tgt ? 'k-studio-pill active' : 'k-studio-pill'}
+            onClick={() => {
+              setPromptTarget(tgt);
+              if (prompt) void handleGeneratePrompt(tgt);
+            }}
+          >
+            {tgt}
+          </button>
+        ))}
+      </div>
 
       <div className="detail-actions">
         <button

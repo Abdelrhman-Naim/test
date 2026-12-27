@@ -334,6 +334,65 @@ const SCHEMA_STATEMENTS = [
     PRIMARY KEY (scan_id, id)
   )`,
   `CREATE INDEX IF NOT EXISTS scan_events_scan ON scan_events(scan_id, seq)`,
+  `CREATE TABLE IF NOT EXISTS project_badges (
+    project_id TEXT PRIMARY KEY REFERENCES projects(id) ON DELETE CASCADE,
+    owner_id TEXT NOT NULL,
+    token TEXT NOT NULL UNIQUE,
+    enabled INTEGER NOT NULL DEFAULT 1,
+    updated_at INTEGER NOT NULL
+  )`,
+  `CREATE TABLE IF NOT EXISTS scan_schedules (
+    id TEXT PRIMARY KEY,
+    owner_id TEXT NOT NULL,
+    project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+    kind TEXT NOT NULL DEFAULT 'url',
+    cadence TEXT NOT NULL,
+    enabled INTEGER NOT NULL DEFAULT 1,
+    next_run_at INTEGER NOT NULL,
+    last_run_at INTEGER,
+    last_scan_id TEXT,
+    created_at INTEGER NOT NULL,
+    UNIQUE (project_id)
+  )`,
+  `CREATE INDEX IF NOT EXISTS scan_schedules_due ON scan_schedules(enabled, next_run_at)`,
+  `CREATE TABLE IF NOT EXISTS notification_webhooks (
+    id TEXT PRIMARY KEY,
+    owner_id TEXT NOT NULL,
+    project_id TEXT,
+    provider TEXT NOT NULL,
+    url_encrypted TEXT NOT NULL,
+    chat_id TEXT,
+    min_severity TEXT NOT NULL DEFAULT 'high',
+    on_regression_only INTEGER NOT NULL DEFAULT 0,
+    enabled INTEGER NOT NULL DEFAULT 1,
+    last_triggered_at INTEGER,
+    created_at INTEGER NOT NULL
+  )`,
+  `CREATE INDEX IF NOT EXISTS webhooks_owner ON notification_webhooks(owner_id)`,
+  `CREATE TABLE IF NOT EXISTS shared_reports (
+    id TEXT PRIMARY KEY,
+    owner_id TEXT NOT NULL,
+    scan_id TEXT NOT NULL REFERENCES scans(id) ON DELETE CASCADE,
+    token_hash TEXT NOT NULL UNIQUE,
+    include_evidence INTEGER NOT NULL DEFAULT 0,
+    expires_at INTEGER NOT NULL,
+    revoked_at INTEGER,
+    created_at INTEGER NOT NULL
+  )`,
+  `CREATE INDEX IF NOT EXISTS shared_reports_scan ON shared_reports(owner_id, scan_id)`,
+  `CREATE TABLE IF NOT EXISTS api_tokens (
+    id TEXT PRIMARY KEY,
+    owner_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    name TEXT NOT NULL,
+    token_hash TEXT NOT NULL UNIQUE,
+    prefix TEXT NOT NULL,
+    scopes_json TEXT NOT NULL,
+    last_used_at INTEGER,
+    expires_at INTEGER,
+    revoked_at INTEGER,
+    created_at INTEGER NOT NULL
+  )`,
+  `CREATE INDEX IF NOT EXISTS api_tokens_owner ON api_tokens(owner_id)`,
 ];
 
 export class Store {
@@ -389,6 +448,14 @@ export class Store {
       return (this.ephemeralKey ??= resolveEncryptionKey(true));
     }
     return resolveEncryptionKey(this.isInMemory);
+  }
+
+  encryptSecret(value: string, aad: string): string {
+    return encryptToken(value, this.encryptionKey(), aad);
+  }
+
+  decryptSecret(value: string, aad: string): string {
+    return decryptToken(value, this.encryptionKey(), aad);
   }
 
   async createUser(email: string, hash: string): Promise<User> {

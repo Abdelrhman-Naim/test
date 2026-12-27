@@ -1,12 +1,35 @@
 import type { Metadata } from 'next';
+import { IBM_Plex_Sans_Arabic, JetBrains_Mono, Space_Grotesk } from 'next/font/google';
+import './tokens.css';
 import './globals.css';
 import './workspace.css';
 import './auth.css';
 
+const spaceGrotesk = Space_Grotesk({
+  subsets: ['latin'],
+  weight: ['400', '500', '600', '700'],
+  variable: '--font-display',
+  display: 'swap',
+});
+
+const ibmPlexArabic = IBM_Plex_Sans_Arabic({
+  subsets: ['arabic'],
+  weight: ['400', '500', '600', '700'],
+  variable: '--font-arabic',
+  display: 'swap',
+});
+
+const jetBrainsMono = JetBrains_Mono({
+  subsets: ['latin'],
+  weight: ['400', '500', '600'],
+  variable: '--font-mono',
+  display: 'swap',
+});
+
 export const metadata: Metadata = {
-  title: 'Aegis Audit — Application Security Workspace',
+  title: 'Kestrel — Application Security Bench',
   description:
-    'Evidence-backed web and repository security audits with CWE/OWASP mapping, OSV + EPSS intelligence, and bilingual remediation prompts.',
+    'Evidence-backed web and repository security audits with CWE/OWASP mapping, OSV + EPSS intelligence, scan regression diffs, and targeted remediation prompts.',
 };
 
 const PRE_HYDRATION_SCRIPT = `try{
@@ -23,7 +46,12 @@ const PRE_HYDRATION_SCRIPT = `try{
 
 export default function Layout({ children }: { children: React.ReactNode }) {
   return (
-    <html lang="en" dir="ltr" suppressHydrationWarning>
+    <html
+      lang="en"
+      dir="ltr"
+      className={`${spaceGrotesk.variable} ${ibmPlexArabic.variable} ${jetBrainsMono.variable}`}
+      suppressHydrationWarning
+    >
       <head>
         <script dangerouslySetInnerHTML={{ __html: PRE_HYDRATION_SCRIPT }} />
       </head>

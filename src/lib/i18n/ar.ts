@@ -2,10 +2,10 @@ import type { Dictionary } from './types';
 
 export const ar: Dictionary = {
   common: {
-    appName: 'Aegis Audit',
-    brandPrefix: 'aegis',
-    brandSuffix: 'audit',
-    tagline: 'من الفحص الأمني إلى الإصلاح',
+    appName: 'Kestrel',
+    brandPrefix: 'kestrel',
+    brandSuffix: '.sec',
+    tagline: 'منصة فحص أمني دقيقة',
     beta: 'BETA',
     loadingWorkspace: 'نجهّز مساحة عملك الأمنية…',
     closeDialog: 'إغلاق النافذة',
@@ -96,7 +96,7 @@ export const ar: Dictionary = {
       'التحقق قبل النشر',
     ],
     pills: ['تحقق من الملكية', 'نطاق أمني صرف', 'مصنف بـ CWE و OWASP'],
-    releaseFooter: 'AEGIS AUDIT · SERVERLESS SECURITY RELEASE 0.12',
+    releaseFooter: 'KESTREL · SERVERLESS SECURITY BENCH 0.12',
     ariaLabel: 'الدخول وإنشاء الحساب',
     badge: 'نسخة أمنية تجريبية للمبرمجين',
     registerHeading: 'ابدأ بأمان موثّق.',
@@ -143,7 +143,7 @@ export const ar: Dictionary = {
     engineReadyTitle: 'محرك الأمان السحابي جاهز',
     engineOfflineTitle: 'محرك الفحص غير متاح حاليًا',
     engineOfflineDetail: 'تحقق من جاهزية الخادم أو أعد المحاولة بعد قليل.',
-    footerBrand: 'AEGIS AUDIT · منصة الأمان فقط',
+    footerBrand: 'KESTREL · منصة الفحص الأمني',
     footerNote: 'الأدلة أولًا. القرار والتحقق للمبرمج.',
     nav: {
       projects: 'المشاريع',

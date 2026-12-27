@@ -5,6 +5,7 @@ import { useState } from 'react';
 import type { ApiConfigInfo } from '@/lib/api-tests';
 import { api } from '@/lib/client-api';
 import { useI18n } from '@/lib/i18n';
+import { parseOpenApiJson, type ImportedEndpoint } from '@/lib/openapi-import';
 import type { Project } from '@/lib/types';
 
 // 2. Config / Constants
@@ -122,6 +123,73 @@ function ActiveApiConfigCard({
   );
 }
 
+function OpenApiImportHelper({
+  onPickPath,
+}: {
+  onPickPath: (field: 'pathA' | 'pathB', path: string) => void;
+}) {
+  const { lang } = useI18n();
+  const isAr = lang === 'ar';
+  const [raw, setRaw] = useState('');
+  const [err, setErr] = useState('');
+  const [endpoints, setEndpoints] = useState<ImportedEndpoint[]>([]);
+  const [skipped, setSkipped] = useState(0);
+
+  function parse() {
+    setErr('');
+    try {
+      const res = parseOpenApiJson(raw);
+      setEndpoints(res.endpoints);
+      setSkipped(res.skippedUnsafeCount);
+    } catch (e) {
+      setEndpoints([]);
+      setErr(e instanceof Error ? e.message : 'Invalid OpenAPI JSON');
+    }
+  }
+
+  return (
+    <div className="k-openapi-box">
+      <b style={{ fontSize: 12 }}>
+        {isAr ? 'استيراد OpenAPI / Swagger (JSON محلي)' : 'Import OpenAPI / Swagger (local JSON)'}
+      </b>
+      <textarea
+        dir="ltr"
+        rows={3}
+        value={raw}
+        onChange={(e) => setRaw(e.target.value)}
+        placeholder='{"openapi":"3.0.0","paths":{"/api/me":{"get":{"security":[{"bearer":[]}]}}}}'
+      />
+      <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+        <button type="button" className="secondary" onClick={parse} disabled={!raw.trim()}>
+          {isAr ? 'تحليل المسارات' : 'Parse endpoints'}
+        </button>
+        {skipped > 0 && (
+          <small className="muted">
+            {isAr ? `تم تجاهل ${skipped} مسارات غير آمنة/كتابة` : `Skipped ${skipped} unsafe/write ops`}
+          </small>
+        )}
+      </div>
+      {err && <small className="danger-text">{err}</small>}
+      {endpoints.length > 0 && (
+        <div className="k-openapi-list">
+          {endpoints.slice(0, 12).map((ep) => (
+            <div key={`${ep.method}:${ep.path}`} className="k-env-row">
+              <span className="tiny-badge">{ep.method}</span>
+              <code dir="ltr" style={{ flex: 1 }}>{ep.path}</code>
+              <button type="button" className="k-mini-btn" onClick={() => onPickPath('pathA', ep.path)}>
+                → A
+              </button>
+              <button type="button" className="k-mini-btn" onClick={() => onPickPath('pathB', ep.path)}>
+                → B
+              </button>
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
 // 6. Main Component
 export default function ApiTestPanel({ project, config, preview, onChanged }: ApiTestPanelProps) {
   const { t } = useI18n();
@@ -184,6 +252,12 @@ export default function ApiTestPanel({ project, config, preview, onChanged }: Ap
       <button type="button" className="secondary" onClick={() => setEditing((prev) => !prev)}>
         {config ? t.apiTest.replaceConfigBtn : t.apiTest.setupConfigBtn}
       </button>
+
+      {editing && (
+        <OpenApiImportHelper
+          onPickPath={(field, path) => updateField(field, path)}
+        />
+      )}
 
       {editing && (
         <form

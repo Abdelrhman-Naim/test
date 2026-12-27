@@ -22,11 +22,11 @@ import type { ScanResult, SecurityCategory, Severity } from '@/lib/types';
 const SEVERITY_ORDER: Severity[] = ['critical', 'high', 'medium', 'low', 'info'];
 
 const SEVERITY_COLORS: Record<Severity, string> = {
-  critical: '#b94856',
-  high: '#d16b45',
-  medium: '#c69b32',
-  low: '#4d85aa',
-  info: '#8a9b92',
+  critical: '#E5484D',
+  high: '#E06D3B',
+  medium: '#E5A00D',
+  low: '#58A6FF',
+  info: '#7F8994',
 };
 
 const AXIS_ICONS: Record<SecurityCategory, typeof ShieldCheck> = {
@@ -231,7 +231,7 @@ export default function ScoreOverviewSection({
       </div>
 
       <div className="score-overview">
-        <article className="overall-score-panel">
+        <article className="overall-score-panel k-reticle k-reticle-accent">
           <div
             className={`score-ring ${resolveTone(m.score)}`}
             style={{ '--score': m.score ?? 0 } as React.CSSProperties}

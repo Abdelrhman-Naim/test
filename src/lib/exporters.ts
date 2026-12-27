@@ -84,9 +84,9 @@ export function buildSarifExport(scan: Scan): string {
         {
           tool: {
             driver: {
-              name: 'Aegis Audit',
+              name: 'Kestrel',
               version: '0.12.0',
-              informationUri: 'https://github.com/aegis-audit',
+              informationUri: 'https://github.com/Abdelrhman-Naim/test',
               rules,
             },
           },

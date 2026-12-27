@@ -7,10 +7,10 @@ import {
   Globe,
   Languages,
   LoaderCircle,
-  ScanLine,
   Shield,
   ShieldCheck,
 } from 'lucide-react';
+import { KestrelMark } from '@/components/shared/KestrelMark';
 import { DirectionArrow } from '@/components/shared/ui-helpers';
 import ThemeToggle from '@/components/theme-toggle';
 import { useI18n } from '@/lib/i18n';
@@ -42,7 +42,7 @@ function BrandHeader() {
   return (
     <div className="brand">
       <span className="brand-icon">
-        <ScanLine size={25} />
+        <KestrelMark size={24} />
       </span>
       <div>
         <b dir="ltr">
@@ -89,7 +89,7 @@ function AuthStoryPanel() {
           {t.auth.headlineLine2}
         </h1>
         <p>{t.auth.storyDesc}</p>
-        <div className="code-window">
+        <div className="code-window k-reticle k-reticle-accent">
           <div>
             <i />
             <i />

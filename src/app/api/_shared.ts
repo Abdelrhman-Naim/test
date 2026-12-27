@@ -211,28 +211,37 @@ export function serverlessWorkerStatus() {
 }
 
 export function activeAiStatus() {
-  if (process.env.GEMINI_API_KEY?.trim()) {
+  const configured = {
+    gemini: Boolean(process.env.GEMINI_API_KEY?.trim()),
+    groq: Boolean(process.env.GROQ_API_KEY?.trim()),
+    ollama: Boolean(process.env.OLLAMA_BASE_URL?.trim()),
+    urlhaus: Boolean(process.env.URLHAUS_AUTH_KEY?.trim()),
+  };
+  if (configured.gemini) {
     return {
       provider: 'Gemini',
       model: process.env.GEMINI_MODEL?.trim() || 'gemini-2.5-flash',
       vision: false,
       patch: false,
+      configured,
     };
   }
-  if (process.env.GROQ_API_KEY?.trim()) {
+  if (configured.groq) {
     return {
       provider: 'Groq',
       model: process.env.GROQ_MODEL?.trim() || 'llama-3.3-70b-versatile',
       vision: false,
       patch: false,
+      configured,
     };
   }
-  if (process.env.OLLAMA_BASE_URL?.trim()) {
+  if (configured.ollama) {
     return {
       provider: 'Ollama',
       model: process.env.OLLAMA_MODEL?.trim() || 'qwen2.5:1.5b',
       vision: false,
       patch: false,
+      configured,
     };
   }
   return {
@@ -240,6 +249,7 @@ export function activeAiStatus() {
     model: 'deterministic',
     vision: false,
     patch: false,
+    configured,
   };
 }
 

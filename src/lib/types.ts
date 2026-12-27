@@ -9,6 +9,52 @@ export type RepositoryLink = {
   updated_at: number;
 };
 
+export type ApiTokenScope = 'read' | 'scan' | 'manage';
+
+export type ApiTokenInfo = {
+  id: string;
+  name: string;
+  prefix: string;
+  scopes: ApiTokenScope[];
+  last_used_at: number | null;
+  expires_at: number | null;
+  revoked_at: number | null;
+  created_at: number;
+};
+
+export type ScanScheduleInfo = {
+  id: string;
+  project_id: string;
+  kind: 'url' | 'repository';
+  cadence: 'daily' | 'weekly';
+  enabled: boolean;
+  next_run_at: number;
+  last_run_at: number | null;
+  last_scan_id: string | null;
+  created_at: number;
+};
+
+export type SharedReportInfo = {
+  id: string;
+  scan_id: string;
+  include_evidence: boolean;
+  expires_at: number;
+  revoked_at: number | null;
+  created_at: number;
+};
+
+export type NotificationWebhookInfo = {
+  id: string;
+  project_id: string | null;
+  provider: 'discord' | 'slack' | 'telegram' | 'generic';
+  chat_id: string | null;
+  min_severity: 'critical' | 'high' | 'medium';
+  on_regression_only: boolean;
+  enabled: boolean;
+  last_triggered_at: number | null;
+  created_at: number;
+};
+
 export type RepositoryAnalysis = {
   owner: string;
   name: string;

@@ -17,6 +17,7 @@ import FindingDetailModal from '@/components/security/FindingDetailModal';
 import SecurityDashboard from '@/components/security/SecurityDashboard';
 import ServicesView from '@/components/services/ServicesView';
 import SettingsView from '@/components/settings/SettingsView';
+import CommandPalette from '@/components/shared/CommandPalette';
 import { DirectionArrow, formatDate } from '@/components/shared/ui-helpers';
 import type { ApiConfigInfo } from '@/lib/api-tests';
 import {
@@ -225,6 +226,18 @@ function WorkspaceContent({
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const [busy, setBusy] = useState('');
+  const [paletteOpen, setPaletteOpen] = useState(false);
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setPaletteOpen((prev) => !prev);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, []);
 
   const [scanId, setScanId] = useState('');
   const [selectedProject, setSelectedProject] = useState('all');
@@ -432,7 +445,7 @@ function WorkspaceContent({
     if (preview) {
       triggerFileDownload(
         markdownReport(scan, lang),
-        'aegis-demo-report.md',
+        'kestrel-demo-report.md',
         'text/markdown;charset=utf-8',
       );
       return;
@@ -441,7 +454,7 @@ function WorkspaceContent({
       const { markdown } = await exportScanMarkdown(scan.id, lang);
       triggerFileDownload(
         markdown,
-        `aegis-report-${scan.id.slice(0, 8)}.md`,
+        `kestrel-report-${scan.id.slice(0, 8)}.md`,
         'text/markdown;charset=utf-8',
       );
     });
@@ -478,6 +491,7 @@ function WorkspaceContent({
       onDismissNotice={() => setNotice('')}
       onAddProject={openNewProject}
       onNewScan={() => (state.projects.length ? openNewScan() : openNewProject())}
+      onOpenPalette={() => setPaletteOpen(true)}
       onLogout={() =>
         void runAction('logout', async () => {
           await api('auth/logout', 'POST', {});
@@ -494,6 +508,7 @@ function WorkspaceContent({
         <ProjectsView
           projects={state.projects}
           scans={state.scans}
+          preview={preview}
           onVerify={openVerifyModal}
           onNewScan={(p) => openNewScan(p, 'url')}
           onOpenRepos={() => setTab('repositories')}
@@ -602,7 +617,7 @@ function WorkspaceContent({
         />
       )}
 
-      {tab === 'settings' && <SettingsView ai={state.ai} />}
+      {tab === 'settings' && <SettingsView ai={state.ai} preview={preview} />}
 
       {tab === 'overview' && (
         <>
@@ -794,6 +809,24 @@ function WorkspaceContent({
           {busy === 'ai' ? t.common.waitingAi : t.common.working}
         </div>
       )}
+      <CommandPalette
+        open={paletteOpen}
+        onClose={() => setPaletteOpen(false)}
+        projects={state.projects}
+        scans={state.scans}
+        onTab={setTab}
+        onSelectProject={(p) => {
+          setSelectedProject(p.id);
+          setTab('overview');
+        }}
+        onSelectScan={(s) => {
+          setSelectedProject('all');
+          setScanId(s.id);
+          setTab('overview');
+        }}
+        onAddProject={openNewProject}
+        onNewScan={() => (state.projects.length ? openNewScan() : openNewProject())}
+      />
     </AppShell>
   );
 }
