@@ -3,6 +3,7 @@
 // 1. Imports
 import { useState } from 'react';
 import { Code2, Database, FileCode2, Network, Shield } from 'lucide-react';
+import KestrelSelect from '@/components/shared/KestrelSelect';
 import { useI18n } from '@/lib/i18n';
 import type { RepositoryAnalysis, ScanResult } from '@/lib/types';
 
@@ -181,17 +182,19 @@ function RepositoryFilesCard({ repo }: { repo: RepositoryAnalysis }) {
       <div className="repo-filter-row">
         <label>
           {t.dashboard.repoFilesHeader}
-          <select
+          <KestrelSelect
+            ariaLabel={t.dashboard.repoFilesHeader}
             value={fileFilter}
-            onChange={(e) =>
-              setFileFilter(e.target.value as 'all' | 'analyzed' | 'excluded' | 'unavailable')
+            onChange={(val) =>
+              setFileFilter(val as 'all' | 'analyzed' | 'excluded' | 'unavailable')
             }
-          >
-            <option value="all">{t.dashboard.allCategories}</option>
-            <option value="analyzed">{t.dashboard.repoFileStatuses.analyzed}</option>
-            <option value="excluded">{t.dashboard.repoFileStatuses.excluded}</option>
-            <option value="unavailable">{t.dashboard.repoFileStatuses.unavailable}</option>
-          </select>
+            options={[
+              { value: 'all', label: t.dashboard.allCategories },
+              { value: 'analyzed', label: t.dashboard.repoFileStatuses.analyzed },
+              { value: 'excluded', label: t.dashboard.repoFileStatuses.excluded },
+              { value: 'unavailable', label: t.dashboard.repoFileStatuses.unavailable },
+            ]}
+          />
         </label>
       </div>
       <div className="repository-file-list">

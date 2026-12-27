@@ -18,6 +18,7 @@ import SecurityDashboard from '@/components/security/SecurityDashboard';
 import ServicesView from '@/components/services/ServicesView';
 import SettingsView from '@/components/settings/SettingsView';
 import CommandPalette from '@/components/shared/CommandPalette';
+import KestrelSelect from '@/components/shared/KestrelSelect';
 import { DirectionArrow, formatDate } from '@/components/shared/ui-helpers';
 import type { ApiConfigInfo } from '@/lib/api-tests';
 import {
@@ -532,20 +533,18 @@ function WorkspaceContent({
         <>
           <div className="section-line">
             <h2>{t.progress.selectLabel}</h2>
-            <select
-              aria-label={t.progress.selectLabel}
+            <KestrelSelect
+              ariaLabel={t.progress.selectLabel}
               value={monitorScan?.id ?? ''}
-              onChange={(e) => setScanId(e.target.value)}
-              disabled={!!activeScan}
-            >
-              {state.scans.map((s) => (
-                <option key={s.id} value={s.id}>
-                  {projectName(s.project_id)} ·{' '}
-                  {s.kind === 'repository' ? t.progress.repoScanKind : t.progress.urlScanKind} ·{' '}
-                  {formatDate(s.created_at, lang)} · {t.scanStatus[s.status]}
-                </option>
-              ))}
-            </select>
+              onChange={(val) => setScanId(val)}
+              disabled={!!activeScan || state.scans.length === 0}
+              minWidth={280}
+              options={state.scans.map((s) => ({
+                value: s.id,
+                label: `${projectName(s.project_id)} · ${s.kind === 'repository' ? t.progress.repoScanKind : t.progress.urlScanKind} · ${t.scanStatus[s.status]}`,
+                hint: formatDate(s.created_at, lang),
+              }))}
+            />
           </div>
           {monitorScan?.is_demo === 1 && <div className="demo-note">{t.progress.demoBanner}</div>}
           <ScanProgressView
@@ -639,36 +638,30 @@ function WorkspaceContent({
               {t.dashboard.selectorHeading} <span>{t.dashboard.selectorEyebrow}</span>
             </h2>
             <div className="selectors">
-              <select
-                aria-label={t.dashboard.projectSelectorAria}
+              <KestrelSelect
+                ariaLabel={t.dashboard.projectSelectorAria}
                 value={selectedProject}
-                onChange={(e) => {
-                  setSelectedProject(e.target.value);
+                onChange={(val) => {
+                  setSelectedProject(val);
                   setScanId('');
                 }}
-              >
-                <option value="all">{t.dashboard.allProjects}</option>
-                {state.projects.map((p) => (
-                  <option key={p.id} value={p.id}>
-                    {p.name}
-                  </option>
-                ))}
-              </select>
+                options={[
+                  { value: 'all', label: t.dashboard.allProjects },
+                  ...state.projects.map((p) => ({ value: p.id, label: p.name })),
+                ]}
+              />
               {projectScans.length > 0 && (
-                <select
-                  aria-label={t.dashboard.reportSelectorAria}
+                <KestrelSelect
+                  ariaLabel={t.dashboard.reportSelectorAria}
                   value={currentScan?.id ?? ''}
-                  onChange={(e) => setScanId(e.target.value)}
-                >
-                  {projectScans.map((s) => (
-                    <option key={s.id} value={s.id}>
-                      {projectName(s.project_id)} ·{' '}
-                      {s.kind === 'repository' ? t.progress.repoScanKind : t.progress.urlScanKind} ·{' '}
-                      {formatDate(s.created_at, lang)}
-                      {s.is_demo ? ` · ${t.reports.demoTag}` : ''}
-                    </option>
-                  ))}
-                </select>
+                  onChange={(val) => setScanId(val)}
+                  minWidth={260}
+                  options={projectScans.map((s) => ({
+                    value: s.id,
+                    label: `${projectName(s.project_id)} · ${s.kind === 'repository' ? t.progress.repoScanKind : t.progress.urlScanKind}${s.is_demo ? ` · ${t.reports.demoTag}` : ''}`,
+                    hint: formatDate(s.created_at, lang),
+                  }))}
+                />
               )}
             </div>
           </div>

@@ -4,6 +4,7 @@
 import { useState } from 'react';
 import { GitBranch, Globe, ScanLine } from 'lucide-react';
 import Modal from '@/components/modal';
+import KestrelSelect from '@/components/shared/KestrelSelect';
 import { useI18n } from '@/lib/i18n';
 import type { ApiConfigInfo } from '@/lib/api-tests';
 import type { Project, RepositoryLink } from '@/lib/types';
@@ -322,22 +323,21 @@ export default function NewScanModal({
       <form onSubmit={(e) => void handleSubmit(e)}>
         <label>
           {t.scans.projectLabel}
-          <select
+          <KestrelSelect
+            ariaLabel={t.scans.projectLabel}
             value={scanProject}
-            onChange={(e) => {
-              setScanProject(e.target.value);
+            onChange={(val) => {
+              setScanProject(val);
               setAuthorized(false);
               setRuntimeSecurity(false);
               setApiTests(false);
             }}
-            required
-          >
-            {projects.map((p) => (
-              <option key={p.id} value={p.id}>
-                {p.name}
-              </option>
-            ))}
-          </select>
+            options={projects.map((p) => ({
+              value: p.id,
+              label: p.name,
+              hint: p.url,
+            }))}
+          />
         </label>
 
         <ScanKindPicker

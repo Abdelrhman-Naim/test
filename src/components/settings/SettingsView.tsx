@@ -3,6 +3,7 @@
 // 1. Imports
 import { useEffect, useState } from 'react';
 import { Bell, CheckCircle2, Code2, Copy, GitBranch, KeyRound, Plus, Trash2, XCircle } from 'lucide-react';
+import KestrelSelect from '@/components/shared/KestrelSelect';
 import { api } from '@/lib/client-api';
 import { useI18n } from '@/lib/i18n';
 import type { ApiTokenInfo, ApiTokenScope, NotificationWebhookInfo } from '@/lib/types';
@@ -279,12 +280,17 @@ function WebhooksCard({ preview }: { preview?: boolean }) {
       </p>
       {!preview && (
         <div className="k-inline-form">
-          <select value={provider} onChange={(e) => setProvider(e.target.value as typeof provider)}>
-            <option value="discord">Discord</option>
-            <option value="slack">Slack</option>
-            <option value="telegram">Telegram</option>
-            <option value="generic">Generic HTTPS</option>
-          </select>
+          <KestrelSelect
+            ariaLabel={isAr ? 'مزود Webhook' : 'Webhook provider'}
+            value={provider}
+            onChange={(val) => setProvider(val as typeof provider)}
+            options={[
+              { value: 'discord', label: 'Discord' },
+              { value: 'slack', label: 'Slack' },
+              { value: 'telegram', label: 'Telegram' },
+              { value: 'generic', label: 'Generic HTTPS' },
+            ]}
+          />
           <input dir="ltr" type="url" value={url} onChange={(e) => setUrl(e.target.value)} placeholder="https://discord.com/api/webhooks/..." />
           {provider === 'telegram' && (
             <input dir="ltr" type="text" value={chatId} onChange={(e) => setChatId(e.target.value)} placeholder="Chat ID" />

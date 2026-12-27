@@ -2,6 +2,7 @@
 
 // 1. Imports
 import { useState } from 'react';
+import KestrelSelect from '@/components/shared/KestrelSelect';
 import type { ApiConfigInfo } from '@/lib/api-tests';
 import { api } from '@/lib/client-api';
 import { useI18n } from '@/lib/i18n';
@@ -279,15 +280,17 @@ export default function ApiTestPanel({ project, config, preview, onChanged }: Ap
 
           <label>
             {t.apiTest.resourceKindLabel}
-            <select
+            <KestrelSelect
+              ariaLabel={t.apiTest.resourceKindLabel}
               value={form.kind}
               disabled={preview}
-              onChange={(e) => updateField('kind', e.target.value)}
-            >
-              <option value="api">{t.apiTest.kinds.api}</option>
-              <option value="supabase">{t.apiTest.kinds.supabase}</option>
-              <option value="storage">{t.apiTest.kinds.storage}</option>
-            </select>
+              onChange={(val) => updateField('kind', val)}
+              options={[
+                { value: 'api', label: t.apiTest.kinds.api },
+                { value: 'supabase', label: t.apiTest.kinds.supabase },
+                { value: 'storage', label: t.apiTest.kinds.storage },
+              ]}
+            />
           </label>
 
           {(['proofPath', 'publicKey', 'tokenA', 'tokenB'] as const).map((key) => (

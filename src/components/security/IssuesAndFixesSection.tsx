@@ -16,6 +16,7 @@ import {
   ShieldCheck,
   Sparkles,
 } from 'lucide-react';
+import KestrelSelect from '@/components/shared/KestrelSelect';
 import { DirectionArrow } from '@/components/shared/ui-helpers';
 import { buildJsonExport, buildSarifExport, triggerFileDownload } from '@/lib/exporters';
 import { useI18n } from '@/lib/i18n';
@@ -317,18 +318,18 @@ export default function IssuesAndFixesSection({
                 onChange={(e) => setQuery(e.target.value)}
               />
             </div>
-            <select
-              aria-label={t.dashboard.severityFilterAria}
+            <KestrelSelect
+              ariaLabel={t.dashboard.severityFilterAria}
               value={risk}
-              onChange={(e) => setRisk(e.target.value)}
-            >
-              <option value="all">{t.severity.all}</option>
-              {SEVERITY_ORDER.map((sev) => (
-                <option key={sev} value={sev}>
-                  {t.severity[sev]}
-                </option>
-              ))}
-            </select>
+              onChange={(val) => setRisk(val)}
+              options={[
+                { value: 'all', label: t.severity.all },
+                ...SEVERITY_ORDER.map((sev) => ({
+                  value: sev,
+                  label: t.severity[sev],
+                })),
+              ]}
+            />
             <button
               type="button"
               className="secondary"

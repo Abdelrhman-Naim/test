@@ -24,6 +24,7 @@ import {
   validateWebhookUrl,
 } from '../src/lib/webhooks.ts';
 import { activeAiStatus } from '../src/app/api/_shared.ts';
+import KestrelSelect from '../src/components/shared/KestrelSelect.tsx';
 import TrendSparkline from '../src/components/shared/TrendSparkline.tsx';
 import ScanDiffCard from '../src/components/security/ScanDiffCard.tsx';
 import type { Finding, Scan, ScanResult } from '../src/lib/types.ts';
@@ -276,4 +277,19 @@ test('TrendSparkline and ScanDiffCard render cleanly via SSR', () => {
   );
   assert.ok(diffHtml.includes('Scan Regression Diff'));
   assert.ok(diffHtml.includes('+25%'));
+
+  const selectHtml = renderToStaticMarkup(
+    createElement(KestrelSelect, {
+      ariaLabel: 'Project filter',
+      value: 'all',
+      onChange: () => {},
+      options: [
+        { value: 'all', label: 'All projects' },
+        { value: 'p1', label: 'Taskora' },
+      ],
+    }),
+  );
+  assert.ok(selectHtml.includes('aria-haspopup="listbox"'));
+  assert.ok(selectHtml.includes('All projects'));
+  assert.ok(selectHtml.includes('k-select-trigger'));
 });
