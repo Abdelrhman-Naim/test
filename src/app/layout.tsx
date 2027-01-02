@@ -27,9 +27,34 @@ const jetBrainsMono = JetBrains_Mono({
 });
 
 export const metadata: Metadata = {
-  title: 'Hirzon — Application Security Bench',
+  metadataBase: new URL(
+    process.env.NEXT_PUBLIC_APP_URL?.trim() ||
+      (process.env.VERCEL_PROJECT_PRODUCTION_URL
+        ? `https://${process.env.VERCEL_PROJECT_PRODUCTION_URL}`
+        : 'https://hirzon.vercel.app'),
+  ),
+  applicationName: 'Hirzon',
+  title: {
+    default: 'Hirzon — Application Security Bench',
+    template: '%s · Hirzon',
+  },
   description:
-    'Evidence-backed web and repository security audits with CWE/OWASP mapping, OSV + EPSS intelligence, scan regression diffs, and targeted remediation prompts.',
+    'Evidence-backed web and GitHub repository security audits with CWE/OWASP mapping, OSV + EPSS intelligence, scan regression diffs, MCP agent access, and targeted AI remediation prompts.',
+  openGraph: {
+    type: 'website',
+    siteName: 'Hirzon',
+    url: '/',
+    title: 'Hirzon — Application Security Bench',
+    description:
+      'Inspect live URLs and GitHub repositories together across 5 security axes: Transport Hardening, Attack Surface, Secrets, Code/Auth/DB AST, and OSV + EPSS Dependencies.',
+    locale: 'en_US',
+  },
+  twitter: {
+    card: 'summary_large_image',
+    title: 'Hirzon — Application Security Bench',
+    description:
+      'Full 5-axis web & repository security bench with CWE/OWASP mapping, regression diffs, MCP server, and targeted AI fix prompts.',
+  },
 };
 
 const PRE_HYDRATION_SCRIPT = `try{
