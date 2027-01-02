@@ -43,7 +43,7 @@ export default async function SharedReportPage({
         <div style={{ display: 'flex', alignItems: 'center', gap: 14 }}>
           <KestrelMark size={30} />
           <div>
-            <span className="eyebrow">KESTREL · READ-ONLY SHARED REPORT</span>
+            <span className="eyebrow">HIRZON · READ-ONLY SHARED REPORT</span>
             <h1 style={{ fontSize: 24, marginTop: 4 }}>{projectName}</h1>
             <small className="muted">
               {(scan.kind ?? 'url').toUpperCase()} · Expires{' '}

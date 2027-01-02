@@ -58,7 +58,7 @@ const UNTRUSTED_WARNING =
 
 const MCP_TOOLS: ToolDef[] = [
   {
-    name: 'kestrel_list_projects',
+    name: 'hirzon_list_projects',
     description: 'List all projects owned by this account with verification status and latest security score.',
     requiredScope: 'read',
     inputSchema: { type: 'object', properties: {}, additionalProperties: false },
@@ -94,7 +94,7 @@ const MCP_TOOLS: ToolDef[] = [
     },
   },
   {
-    name: 'kestrel_get_project_trend',
+    name: 'hirzon_get_project_trend',
     description: 'Return chronological security score history for a specific project.',
     requiredScope: 'read',
     inputSchema: {
@@ -128,7 +128,7 @@ const MCP_TOOLS: ToolDef[] = [
     },
   },
   {
-    name: 'kestrel_add_project',
+    name: 'hirzon_add_project',
     description: 'Register a new target project URL in the workspace (domain verification required before live URL scan).',
     requiredScope: 'manage',
     inputSchema: {
@@ -152,7 +152,7 @@ const MCP_TOOLS: ToolDef[] = [
     },
   },
   {
-    name: 'kestrel_list_scans',
+    name: 'hirzon_list_scans',
     description: 'List security scans for the account, optionally filtered by projectId.',
     requiredScope: 'read',
     inputSchema: {
@@ -181,7 +181,7 @@ const MCP_TOOLS: ToolDef[] = [
     },
   },
   {
-    name: 'kestrel_trigger_scan',
+    name: 'hirzon_trigger_scan',
     description: 'Queue a security scan for a verified project URL or linked repository.',
     requiredScope: 'scan',
     inputSchema: {
@@ -224,7 +224,7 @@ const MCP_TOOLS: ToolDef[] = [
     },
   },
   {
-    name: 'kestrel_get_scan_status',
+    name: 'hirzon_get_scan_status',
     description: 'Check current status, stage, and latest events of a scan.',
     requiredScope: 'read',
     inputSchema: {
@@ -241,7 +241,7 @@ const MCP_TOOLS: ToolDef[] = [
     },
   },
   {
-    name: 'kestrel_get_scan_findings',
+    name: 'hirzon_get_scan_findings',
     description: 'Read redacted security findings for a scan, optionally filtered by severity or category.',
     requiredScope: 'read',
     inputSchema: {
@@ -301,7 +301,7 @@ const MCP_TOOLS: ToolDef[] = [
     },
   },
   {
-    name: 'kestrel_diff_scans',
+    name: 'hirzon_diff_scans',
     description: 'Compare a scan against the previous comparable scan to identify new, fixed, and persisting findings.',
     requiredScope: 'read',
     inputSchema: {
@@ -335,7 +335,7 @@ const MCP_TOOLS: ToolDef[] = [
     },
   },
   {
-    name: 'kestrel_get_fix_prompt',
+    name: 'hirzon_get_fix_prompt',
     description: 'Generate a targeted remediation prompt for Cursor, Claude Code, Codex, Copilot, or generic use.',
     requiredScope: 'read',
     inputSchema: {
@@ -378,7 +378,7 @@ const MCP_TOOLS: ToolDef[] = [
     },
   },
   {
-    name: 'kestrel_suppress_finding',
+    name: 'hirzon_suppress_finding',
     description: 'Suppress a finding fingerprint in a project with a mandatory audit reason.',
     requiredScope: 'manage',
     inputSchema: {
@@ -431,7 +431,7 @@ export async function handleMcpRequest(
       result: {
         protocolVersion: MCP_PROTOCOL_VERSION,
         capabilities: { tools: {} },
-        serverInfo: { name: 'kestrel-mcp', version: '0.12.0' },
+        serverInfo: { name: 'hirzon-mcp', version: '0.12.0' },
       },
     };
   }

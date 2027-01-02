@@ -25,7 +25,7 @@ export async function POST(
       hook.provider,
       hook.url,
       {
-        projectName: 'Kestrel Test Alert',
+        projectName: 'Hirzon Test Alert',
         scanId: 'test',
         score: 88,
         scoreDelta: -4,

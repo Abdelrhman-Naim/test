@@ -130,7 +130,7 @@ test('mergeCombinedResults covers all 5 security axes with non-null scores and d
   };
 
   const merged = mergeCombinedResults(urlResult, repoResult);
-  assert.equal(merged.engine, 'kestrel-combined@0.12.0');
+  assert.equal(merged.engine, 'hirzon-combined@0.12.0');
   assert.equal(merged.findings.length, 2);
   // Higher severity duplicate wins
   assert.equal(merged.findings.find((f) => f.fingerprint === 'fp-shared')?.severity, 'high');
@@ -252,7 +252,7 @@ test('runCombinedJob runs both URL and Repository legs and merges partial succes
     const finalScan = await store.ownedScan(user.id, queued.id);
     assert.ok(finalScan);
     assert.equal(finalScan.kind, 'combined');
-    assert.equal(finalScan.result?.engine, 'kestrel-combined@0.12.0');
+    assert.equal(finalScan.result?.engine, 'hirzon-combined@0.12.0');
     assert.ok(finalScan.result?.pages.length === 1);
     assert.equal(finalScan.result?.repository?.commit, 'deadbeef1234');
     assert.ok(finalScan.result?.checks?.some((c) => c.category === 'web_transport'));

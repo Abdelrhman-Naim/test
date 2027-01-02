@@ -2,8 +2,8 @@ import type { Dictionary } from './types';
 
 export const ar: Dictionary = {
   common: {
-    appName: 'Kestrel',
-    brandPrefix: 'kestrel',
+    appName: 'Hirzon',
+    brandPrefix: 'hirzon',
     brandSuffix: '.sec',
     tagline: 'منصة فحص أمني دقيقة',
     beta: 'BETA',
@@ -96,7 +96,7 @@ export const ar: Dictionary = {
       'التحقق قبل النشر',
     ],
     pills: ['تحقق من الملكية', 'نطاق أمني صرف', 'مصنف بـ CWE و OWASP'],
-    releaseFooter: 'KESTREL · SERVERLESS SECURITY BENCH 0.12',
+    releaseFooter: 'HIRZON · SERVERLESS SECURITY BENCH 0.12',
     ariaLabel: 'الدخول وإنشاء الحساب',
     badge: 'نسخة أمنية تجريبية للمبرمجين',
     registerHeading: 'ابدأ بأمان موثّق.',
@@ -143,7 +143,7 @@ export const ar: Dictionary = {
     engineReadyTitle: 'محرك الأمان السحابي جاهز',
     engineOfflineTitle: 'محرك الفحص غير متاح حاليًا',
     engineOfflineDetail: 'تحقق من جاهزية الخادم أو أعد المحاولة بعد قليل.',
-    footerBrand: 'KESTREL · منصة الفحص الأمني',
+    footerBrand: 'HIRZON · منصة الفحص الأمني',
     footerNote: 'الأدلة أولًا. القرار والتحقق للمبرمج.',
     nav: {
       projects: 'المشاريع',

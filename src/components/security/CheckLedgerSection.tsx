@@ -119,7 +119,7 @@ export default function CheckLedgerSection({ checks }: CheckLedgerSectionProps) 
           onClick={() =>
             triggerFileDownload(
               JSON.stringify({ total: checks.length, checks }, null, 2),
-              'kestrel-check-ledger.json',
+              'hirzon-check-ledger.json',
               'application/json;charset=utf-8',
             )
           }

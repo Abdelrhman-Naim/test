@@ -45,7 +45,7 @@ export async function runScanInBackground(scanId: string): Promise<void> {
             ),
             engine:
               job.kind === 'combined'
-                ? 'kestrel-combined@0.12.0'
+                ? 'hirzon-combined@0.12.0'
                 : job.kind === 'repository'
                   ? 'aegis-repository-security@0.12.0'
                   : 'aegis-link-audit@0.12.0',

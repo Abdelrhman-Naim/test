@@ -1,4 +1,4 @@
-# Kestrel — Design System (`DESIGN.md`)
+# Hirzon — Design System (`DESIGN.md`)
 
 **Direction:** Precision Security Bench / Swiss Industrial  
 **DFII:** 13 / 15 (`Impact 5 + Fit 5 + Feasibility 4 + Performance 4 − Consistency Risk 5 → wait: 4+5+4+4−4 = 13`)  
@@ -6,7 +6,7 @@
 **Default Locale:** English (`lang="en" dir="ltr"`), toggleable to Arabic (`lang="ar" dir="rtl"`) via `localStorage['aegis-lang']`
 
 ## 1. Visual Thesis & Differentiation Anchor
-Kestrel looks like a **calibrated Swiss security bench**, not a soft generic SaaS dashboard.
+Hirzon looks like a **calibrated Swiss security bench**, not a soft generic SaaS dashboard.
 - **Signature Anchor (`.k-reticle`):** Thin `8px × 8px` corner-tick inspection brackets in `--line-strong` framing the score hero panel, auth telemetry showcase, evidence blocks, and command palette.
 - **Geometry:** Crisp `2px–4px` radii, `1px` structural hairlines, tabular monospace figures (`font-variant-numeric: tabular-nums`), zero soft glow spam or purple gradients.
 - **Brand Mark (`KestrelMark` / `src/app/icon.svg`):** Monoline open-corner reticle housing a calibrated kestrel chevron and Signal Amber focal point.

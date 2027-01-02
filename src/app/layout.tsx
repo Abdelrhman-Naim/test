@@ -27,7 +27,7 @@ const jetBrainsMono = JetBrains_Mono({
 });
 
 export const metadata: Metadata = {
-  title: 'Kestrel — Application Security Bench',
+  title: 'Hirzon — Application Security Bench',
   description:
     'Evidence-backed web and repository security audits with CWE/OWASP mapping, OSV + EPSS intelligence, scan regression diffs, and targeted remediation prompts.',
 };

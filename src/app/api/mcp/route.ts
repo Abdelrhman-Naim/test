@@ -91,7 +91,7 @@ export async function POST(req: NextRequest) {
 export async function GET() {
   return NextResponse.json(
     {
-      name: 'kestrel-mcp',
+      name: 'hirzon-mcp',
       transport: 'streamable-http',
       hint: 'Send JSON-RPC 2.0 POST requests with Authorization: Bearer kst_...',
     },

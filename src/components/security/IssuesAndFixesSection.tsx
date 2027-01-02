@@ -253,7 +253,7 @@ export default function IssuesAndFixesSection({
             onClick={() =>
               triggerFileDownload(
                 buildJsonExport(scan),
-                `kestrel-${scan.id.slice(0, 8)}.json`,
+                `hirzon-${scan.id.slice(0, 8)}.json`,
                 'application/json;charset=utf-8',
               )
             }
@@ -266,7 +266,7 @@ export default function IssuesAndFixesSection({
             onClick={() =>
               triggerFileDownload(
                 buildSarifExport(scan),
-                `kestrel-${scan.id.slice(0, 8)}.sarif.json`,
+                `hirzon-${scan.id.slice(0, 8)}.sarif.json`,
                 'application/sarif+json;charset=utf-8',
               )
             }
@@ -435,7 +435,7 @@ export default function IssuesAndFixesSection({
               type="button"
               className="secondary"
               onClick={() =>
-                triggerFileDownload(bundlePrompt, `kestrel-fix-prompt-${scan.id.slice(0, 8)}.md`)
+                triggerFileDownload(bundlePrompt, `hirzon-fix-prompt-${scan.id.slice(0, 8)}.md`)
               }
             >
               <Download size={15} /> {t.common.download}

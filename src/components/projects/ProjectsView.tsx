@@ -82,7 +82,7 @@ function ProjectCard({
         { enabled: true },
       );
       const url = `${window.location.origin}/api/badge/${res.badge.token}`;
-      const md = `![Kestrel Security](${url})`;
+      const md = `![Hirzon Security](${url})`;
       await navigator.clipboard?.writeText(md).catch(() => {});
       setBadgeMsg(isAr ? 'تم نسخ شارة README' : 'Badge Markdown copied');
     } catch {

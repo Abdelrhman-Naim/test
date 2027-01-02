@@ -84,7 +84,7 @@ export function buildSarifExport(scan: Scan): string {
         {
           tool: {
             driver: {
-              name: 'Kestrel',
+              name: 'Hirzon',
               version: '0.12.0',
               informationUri: 'https://github.com/Abdelrhman-Naim/test',
               rules,

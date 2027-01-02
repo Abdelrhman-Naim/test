@@ -17,11 +17,11 @@ function renderBadgeSvg(score: number | null): string {
           : score >= 50
             ? '#D97706'
             : '#C9343A';
-  return `<svg xmlns="http://www.w3.org/2000/svg" width="154" height="22" role="img" aria-label="Kestrel security: ${valueText}">
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="154" height="22" role="img" aria-label="Hirzon security: ${valueText}">
   <rect width="98" height="22" rx="3" fill="#0C0E10"/>
   <rect x="96" width="58" height="22" rx="3" fill="${color}"/>
   <rect x="96" width="6" height="22" fill="${color}"/>
-  <text x="48" y="15" text-anchor="middle" fill="#EDEFF2" font-family="ui-monospace,SFMono-Regular,Consolas,monospace" font-size="11" font-weight="600">kestrel.sec</text>
+  <text x="48" y="15" text-anchor="middle" fill="#EDEFF2" font-family="ui-monospace,SFMono-Regular,Consolas,monospace" font-size="11" font-weight="600">hirzon.sec</text>
   <text x="125" y="15" text-anchor="middle" fill="#FFFFFF" font-family="ui-monospace,SFMono-Regular,Consolas,monospace" font-size="11" font-weight="700">${valueText}</text>
 </svg>`;
 }

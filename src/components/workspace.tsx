@@ -446,7 +446,7 @@ function WorkspaceContent({
     if (preview) {
       triggerFileDownload(
         markdownReport(scan, lang),
-        'kestrel-demo-report.md',
+        'hirzon-demo-report.md',
         'text/markdown;charset=utf-8',
       );
       return;
@@ -455,7 +455,7 @@ function WorkspaceContent({
       const { markdown } = await exportScanMarkdown(scan.id, lang);
       triggerFileDownload(
         markdown,
-        `kestrel-report-${scan.id.slice(0, 8)}.md`,
+        `hirzon-report-${scan.id.slice(0, 8)}.md`,
         'text/markdown;charset=utf-8',
       );
     });

@@ -143,7 +143,7 @@ export function mergeCombinedResults(
     checks,
     events,
     scope: scopeParts.join(' + '),
-    engine: 'kestrel-combined@0.12.0',
+    engine: 'hirzon-combined@0.12.0',
     scoreVersion: SCORE_VERSION,
     ...(urlResult?.collection ? { collection: urlResult.collection } : {}),
     ...(urlResult?.subdomains ? { subdomains: urlResult.subdomains } : {}),

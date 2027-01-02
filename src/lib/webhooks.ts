@@ -85,7 +85,7 @@ export function formatWebhookBody(
       ? ''
       : ` (${payload.scoreDelta >= 0 ? '+' : ''}${payload.scoreDelta}%)`;
   const summary = [
-    `Kestrel Security Alert — ${safeName}`,
+    `Hirzon Security Alert — ${safeName}`,
     `Score: ${scoreText}${deltaText}`,
     `Findings: Critical ${payload.criticalCount} · High ${payload.highCount} · Medium ${payload.mediumCount}`,
     payload.reportUrl ? `Report: ${scrub(payload.reportUrl)}` : '',
@@ -107,7 +107,7 @@ export function formatWebhookBody(
     };
   }
   return {
-    event: 'kestrel.scan.alert',
+    event: 'hirzon.scan.alert',
     projectName: safeName,
     scanId: payload.scanId,
     score: payload.score,

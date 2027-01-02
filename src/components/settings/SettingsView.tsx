@@ -131,11 +131,11 @@ function McpAccessCard({ preview }: { preview?: boolean }) {
     setScopes((prev) => (prev.includes(sc) ? prev.filter((x) => x !== sc) : [...prev, sc]));
   };
 
-  const origin = typeof window !== 'undefined' ? window.location.origin : 'https://your-kestrel-app.vercel.app';
+  const origin = typeof window !== 'undefined' ? window.location.origin : 'https://your-hirzon-app.vercel.app';
   const snippet = JSON.stringify(
     {
       mcpServers: {
-        kestrel: {
+        hirzon: {
           url: `${origin}/api/mcp`,
           headers: { Authorization: `Bearer ${createdToken || 'kst_YOUR_TOKEN'}` },
         },

@@ -2,8 +2,8 @@ import type { Dictionary } from './types';
 
 export const en: Dictionary = {
   common: {
-    appName: 'Kestrel',
-    brandPrefix: 'kestrel',
+    appName: 'Hirzon',
+    brandPrefix: 'hirzon',
     brandSuffix: '.sec',
     tagline: 'Precision security bench',
     beta: 'BETA',
@@ -96,7 +96,7 @@ export const en: Dictionary = {
       'verify controls before deploy',
     ],
     pills: ['Verified ownership', 'Security-only scope', 'CWE & OWASP mapped'],
-    releaseFooter: 'KESTREL · SERVERLESS SECURITY BENCH 0.12',
+    releaseFooter: 'HIRZON · SERVERLESS SECURITY BENCH 0.12',
     ariaLabel: 'Sign in and registration',
     badge: 'Developer Security Preview',
     registerHeading: 'Start with verified security.',
@@ -143,7 +143,7 @@ export const en: Dictionary = {
     engineReadyTitle: 'Serverless security scanner ready',
     engineOfflineTitle: 'Scanner runtime unavailable',
     engineOfflineDetail: 'Verify server health or try again shortly.',
-    footerBrand: 'KESTREL · PRECISION SECURITY BENCH',
+    footerBrand: 'HIRZON · PRECISION SECURITY BENCH',
     footerNote: 'Evidence first. Human verification required.',
     nav: {
       projects: 'Projects',
