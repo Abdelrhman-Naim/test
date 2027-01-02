@@ -18,7 +18,7 @@ export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
 const scheduleSchema = z.object({
-  kind: z.enum(['url', 'repository']).default('url'),
+  kind: z.enum(['url', 'repository', 'combined']).default('url'),
   cadence: z.enum(['daily', 'weekly']).default('weekly'),
   enabled: z.boolean().default(true),
 });

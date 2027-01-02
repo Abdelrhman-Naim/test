@@ -248,7 +248,7 @@ function WorkspaceContent({
   const [verifyTarget, setVerifyTarget] = useState<Project | null>(null);
   const [newScanConfig, setNewScanConfig] = useState<{
     projectId?: string;
-    kind: 'url' | 'repository';
+    kind: 'url' | 'repository' | 'combined';
   } | null>(null);
   const [detailFinding, setDetailFinding] = useState<Finding | null>(null);
 
@@ -411,7 +411,7 @@ function WorkspaceContent({
     setVerifyTarget(p);
   };
 
-  const openNewScan = (p?: Project, kind: 'url' | 'repository' = 'url') => {
+  const openNewScan = (p?: Project, kind: 'url' | 'repository' | 'combined' = 'url') => {
     setError('');
     setNewScanConfig({ projectId: p?.id ?? state.projects[0]?.id, kind });
   };
@@ -541,7 +541,7 @@ function WorkspaceContent({
               minWidth={280}
               options={state.scans.map((s) => ({
                 value: s.id,
-                label: `${projectName(s.project_id)} · ${s.kind === 'repository' ? t.progress.repoScanKind : t.progress.urlScanKind} · ${t.scanStatus[s.status]}`,
+                label: `${projectName(s.project_id)} · ${s.kind === 'combined' ? t.progress.combinedScanKind : s.kind === 'repository' ? t.progress.repoScanKind : t.progress.urlScanKind} · ${t.scanStatus[s.status]}`,
                 hint: formatDate(s.created_at, lang),
               }))}
             />
@@ -658,7 +658,7 @@ function WorkspaceContent({
                   minWidth={260}
                   options={projectScans.map((s) => ({
                     value: s.id,
-                    label: `${projectName(s.project_id)} · ${s.kind === 'repository' ? t.progress.repoScanKind : t.progress.urlScanKind}${s.is_demo ? ` · ${t.reports.demoTag}` : ''}`,
+                    label: `${projectName(s.project_id)} · ${s.kind === 'combined' ? t.progress.combinedScanKind : s.kind === 'repository' ? t.progress.repoScanKind : t.progress.urlScanKind}${s.is_demo ? ` · ${t.reports.demoTag}` : ''}`,
                     hint: formatDate(s.created_at, lang),
                   }))}
                 />

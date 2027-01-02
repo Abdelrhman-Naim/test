@@ -2639,6 +2639,17 @@ label > .k-select .k-select-trigger {
   color: var(--accent);
 }
 
+.scan-type-picker {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+}
+@media (max-width: 640px) {
+  .scan-type-picker {
+    grid-template-columns: 1fr;
+  }
+}
+
 @media print {
   html,
   body {

@@ -35,16 +35,16 @@ export async function GET(req: NextRequest) {
       queued.push({ scheduleId: item.id, scanId: null, skipped: 'project_missing' });
       continue;
     }
-    if (item.kind === 'url' && project.verified_until <= Date.now()) {
+    if ((item.kind === 'url' || item.kind === 'combined') && project.verified_until <= Date.now()) {
       await markScheduleExecuted(store, item.id, item.cadence, null);
       queued.push({ scheduleId: item.id, scanId: null, skipped: 'verification_expired' });
       continue;
     }
     const repo =
-      item.kind === 'repository'
+      item.kind === 'repository' || item.kind === 'combined'
         ? await store.repository(item.owner_id, item.project_id)
         : undefined;
-    if (item.kind === 'repository' && !repo) {
+    if ((item.kind === 'repository' || item.kind === 'combined') && !repo) {
       await markScheduleExecuted(store, item.id, item.cadence, null);
       queued.push({ scheduleId: item.id, scanId: null, skipped: 'repository_missing' });
       continue;

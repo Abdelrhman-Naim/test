@@ -158,6 +158,8 @@ export type Dictionary = {
     kindUrlDesc: string;
     kindRepoTitle: string;
     kindRepoDesc: string;
+    kindCombinedTitle: string;
+    kindCombinedDesc: string;
     crawlLegend: string;
     crawlFullTitle: string;
     crawlFullDesc: string;
@@ -183,8 +185,10 @@ export type Dictionary = {
     runtimeVerifyHint: string;
     authorizeUrl: string;
     authorizeRepo: string;
+    authorizeCombined: string;
     startUrlScan: string;
     startRepoScan: string;
+    startCombinedScan: string;
     previewScanNote: string;
   };
   progress: {
@@ -220,6 +224,7 @@ export type Dictionary = {
     selectLabel: string;
     urlScanKind: string;
     repoScanKind: string;
+    combinedScanKind: string;
     demoBanner: string;
     phases: {
       discoveryUrl: string;

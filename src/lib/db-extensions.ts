@@ -97,10 +97,11 @@ export async function lookupBadgeScoreByToken(
 const DAY_MS = 86_400_000;
 
 function mapSchedule(row: Row): ScanScheduleInfo {
+  const rawKind = s(row, 'kind');
   return {
     id: s(row, 'id'),
     project_id: s(row, 'project_id'),
-    kind: s(row, 'kind') === 'repository' ? 'repository' : 'url',
+    kind: rawKind === 'combined' ? 'combined' : rawKind === 'repository' ? 'repository' : 'url',
     cadence: s(row, 'cadence') === 'weekly' ? 'weekly' : 'daily',
     enabled: n(row, 'enabled') === 1,
     next_run_at: n(row, 'next_run_at'),
@@ -126,7 +127,7 @@ export async function upsertProjectSchedule(
   store: Store,
   owner: string,
   projectId: string,
-  input: { kind: 'url' | 'repository'; cadence: 'daily' | 'weekly'; enabled: boolean },
+  input: { kind: 'url' | 'repository' | 'combined'; cadence: 'daily' | 'weekly'; enabled: boolean },
 ): Promise<ScanScheduleInfo> {
   const now = Date.now();
   const nextRun = now + (input.cadence === 'weekly' ? 7 * DAY_MS : DAY_MS);

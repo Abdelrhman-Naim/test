@@ -188,7 +188,7 @@ export default function ScanProgressView({
   const running = scan?.status === 'running';
   const queued = scan?.status === 'queued';
   const active = running || queued;
-  const isRepo = scan?.kind === 'repository';
+  const isRepo = scan?.kind === 'repository' || scan?.kind === 'combined';
   const events = liveEvents?.length ? liveEvents : (scan?.result?.events ?? []);
   const latest = events.at(-1);
   const current = latest?.status === ACTIVE_STATUS_EVENT ? latest : undefined;

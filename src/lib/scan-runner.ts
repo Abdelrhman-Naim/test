@@ -1,3 +1,4 @@
+import { runCombinedJob } from './combined-job';
 import { getStore } from './db';
 import { runJob } from './jobs';
 import { runRepositoryJob } from './repository/job';
@@ -15,7 +16,9 @@ export async function runScanInBackground(scanId: string): Promise<void> {
     store = await getStore();
     job = await store.startScan(scanId);
     if (!job) return;
-    if (job.kind === 'repository') {
+    if (job.kind === 'combined') {
+      await runCombinedJob(store, job);
+    } else if (job.kind === 'repository') {
       await runRepositoryJob(store, job);
     } else {
       await runJob(store, job);
@@ -41,9 +44,11 @@ export async function runScanInBackground(scanId: string): Promise<void> {
                 : '',
             ),
             engine:
-              job.kind === 'repository'
-                ? 'aegis-repository-security@0.12.0'
-                : 'aegis-link-audit@0.12.0',
+              job.kind === 'combined'
+                ? 'kestrel-combined@0.12.0'
+                : job.kind === 'repository'
+                  ? 'aegis-repository-security@0.12.0'
+                  : 'aegis-link-audit@0.12.0',
           },
           msg,
         )

@@ -53,7 +53,7 @@ type DbTarget = {
 };
 
 type ScanOptionsPayload = {
-  kind?: 'url' | 'repository';
+  kind?: 'url' | 'repository' | 'combined';
   repository?: RepositoryLink;
   dependencyAudit?: boolean;
   runtimeSecurity?: boolean;
@@ -748,7 +748,13 @@ export class Store {
     eventsByScan: Map<string, ScanEvent[]>
   ): Scan {
     const id = rowStr(row, 'id');
-    const kind = rowStr(row, 'kind') === 'repository' ? ('repository' as const) : ('url' as const);
+    const rawKind = rowStr(row, 'kind');
+    const kind: 'url' | 'repository' | 'combined' =
+      rawKind === 'combined'
+        ? 'combined'
+        : rawKind === 'repository'
+          ? 'repository'
+          : 'url';
     const options = safeJsonParse<ScanOptionsPayload>(rowOptStr(row, 'options_json'));
     const summary = safeJsonParse<Omit<ScanResult, 'findings' | 'events'>>(
       rowOptStr(row, 'summary_json')
@@ -775,7 +781,8 @@ export class Store {
       };
     }
 
-    const isRepo = kind === 'repository' || options?.kind === 'repository';
+    const isCombined = kind === 'combined' || options?.kind === 'combined';
+    const isRepo = !isCombined && (kind === 'repository' || options?.kind === 'repository');
     return {
       id,
       project_id: rowStr(row, 'project_id'),
@@ -787,17 +794,14 @@ export class Store {
       lease_until: rowNum(row, 'lease_until'),
       error: rowOptStr(row, 'error') ?? null,
       is_demo: rowNum(row, 'is_demo'),
-      ...(isRepo
+      ...(isCombined
         ? {
-            kind: 'repository' as const,
+            kind: 'combined' as const,
             repository: options?.repository,
-            dependencyAudit: options?.dependencyAudit === true,
+            dependencyAudit: options?.dependencyAudit !== false,
             runtimeSecurity: options?.runtimeSecurity === true,
             apiTests: options?.apiTests === true,
             apiConfigId: options?.apiConfigId,
-          }
-        : {
-            kind: 'url' as const,
             ...(options?.mode && options.maxPages && options.maxDurationMs
               ? {
                   crawlOptions: {
@@ -807,7 +811,28 @@ export class Store {
                   },
                 }
               : {}),
-          }),
+          }
+        : isRepo
+          ? {
+              kind: 'repository' as const,
+              repository: options?.repository,
+              dependencyAudit: options?.dependencyAudit === true,
+              runtimeSecurity: options?.runtimeSecurity === true,
+              apiTests: options?.apiTests === true,
+              apiConfigId: options?.apiConfigId,
+            }
+          : {
+              kind: 'url' as const,
+              ...(options?.mode && options.maxPages && options.maxDurationMs
+                ? {
+                    crawlOptions: {
+                      mode: options.mode,
+                      maxPages: options.maxPages,
+                      maxDurationMs: options.maxDurationMs,
+                    },
+                  }
+                : {}),
+            }),
       result,
     };
   }
@@ -1044,7 +1069,7 @@ export class Store {
     owner: string,
     projectId: string,
     input: {
-      kind?: 'url' | 'repository';
+      kind?: 'url' | 'repository' | 'combined';
       mode?: 'full' | 'quick';
       maxPages?: number;
       dependencyAudit?: boolean;
@@ -1055,31 +1080,45 @@ export class Store {
     const project = await this.ownedProject(owner, projectId);
     if (!project) throw new HttpError(404, 'المشروع غير موجود');
 
-    const repo = input.kind === 'repository' ? await this.repository(owner, projectId) : null;
-    if (input.kind === 'repository' && !repo) {
+    const wantsRepo = input.kind === 'repository' || input.kind === 'combined';
+    const wantsUrl = input.kind !== 'repository';
+    const repo = wantsRepo ? await this.repository(owner, projectId) : null;
+    if (wantsRepo && !repo) {
       throw new HttpError(400, 'اربط مستودع GitHub أولًا');
     }
-    if ((input.kind !== 'repository' || input.runtimeSecurity === true) && project.verified_until < Date.now()) {
+    if ((wantsUrl || input.runtimeSecurity === true) && project.verified_until < Date.now()) {
       throw new HttpError(400, 'يجب إثبات ملكية الموقع قبل الفحص');
     }
     const api = input.apiTests ? await this.apiConfig(owner, projectId) : null;
-    if (input.apiTests && (input.kind !== 'repository' || !api || api.verifiedUntil <= Date.now())) {
+    if (input.apiTests && (!wantsRepo || !api || api.verifiedUntil <= Date.now())) {
       throw new HttpError(400, 'جهّز ووثّق API قبل تفعيل مصفوفة القراءة');
     }
 
     const id = randomUUID();
     const now = Date.now();
-    const kind = repo ? 'repository' : 'url';
-    const optionsPayload: ScanOptionsPayload = repo
-      ? {
-          kind: 'repository',
-          repository: repo,
-          dependencyAudit: input.dependencyAudit === true,
-          runtimeSecurity: input.runtimeSecurity === true,
-          apiTests: input.apiTests === true,
-          apiConfigId: api?.id,
-        }
-      : { kind: 'url', ...resolveCrawlOptions(input) };
+    const kind: 'url' | 'repository' | 'combined' =
+      input.kind === 'combined' ? 'combined' : repo ? 'repository' : 'url';
+    const optionsPayload: ScanOptionsPayload =
+      kind === 'combined' && repo
+        ? {
+            kind: 'combined',
+            ...resolveCrawlOptions(input),
+            repository: repo,
+            dependencyAudit: input.dependencyAudit !== false,
+            runtimeSecurity: input.runtimeSecurity === true,
+            apiTests: input.apiTests === true,
+            apiConfigId: api?.id,
+          }
+        : repo
+          ? {
+              kind: 'repository',
+              repository: repo,
+              dependencyAudit: input.dependencyAudit === true,
+              runtimeSecurity: input.runtimeSecurity === true,
+              apiTests: input.apiTests === true,
+              apiConfigId: api?.id,
+            }
+          : { kind: 'url', ...resolveCrawlOptions(input) };
 
     const tx = await this.db.transaction('write');
     try {

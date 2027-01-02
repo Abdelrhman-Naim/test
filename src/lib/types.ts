@@ -25,7 +25,7 @@ export type ApiTokenInfo = {
 export type ScanScheduleInfo = {
   id: string;
   project_id: string;
-  kind: 'url' | 'repository';
+  kind: 'url' | 'repository' | 'combined';
   cadence: 'daily' | 'weekly';
   enabled: boolean;
   next_run_at: number;
@@ -250,7 +250,7 @@ export type CrawlState = {
 export type Scan = {
   apiTests?: boolean;
   apiConfigId?: string;
-  kind?: 'url' | 'repository';
+  kind?: 'url' | 'repository' | 'combined';
   dependencyAudit?: boolean;
   runtimeSecurity?: boolean;
   repository?: RepositoryLink;

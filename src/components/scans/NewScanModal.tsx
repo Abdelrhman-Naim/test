@@ -2,7 +2,7 @@
 
 // 1. Imports
 import { useState } from 'react';
-import { GitBranch, Globe, ScanLine } from 'lucide-react';
+import { GitBranch, Globe, Layers, ScanLine } from 'lucide-react';
 import Modal from '@/components/modal';
 import KestrelSelect from '@/components/shared/KestrelSelect';
 import { useI18n } from '@/lib/i18n';
@@ -16,7 +16,7 @@ const MAX_PAGES_LIMIT = 50;
 export type NewScanPayload = {
   projectId: string;
   authorized: boolean;
-  kind: 'url' | 'repository';
+  kind: 'url' | 'repository' | 'combined';
   mode?: 'full' | 'quick';
   maxPages?: number;
   dependencyAudit?: boolean;
@@ -29,7 +29,7 @@ export type NewScanModalProps = {
   repositories: RepositoryLink[];
   apiConfigs: ApiConfigInfo[];
   initialProjectId?: string;
-  initialKind?: 'url' | 'repository';
+  initialKind?: 'url' | 'repository' | 'combined';
   preview: boolean;
   busy: string;
   onClose: () => void;
@@ -41,7 +41,7 @@ export type NewScanModalProps = {
 function buildPayload(state: {
   scanProject: string;
   authorized: boolean;
-  scanKind: 'url' | 'repository';
+  scanKind: 'url' | 'repository' | 'combined';
   crawlMode: 'full' | 'quick';
   crawlLimit: string;
   dependencyAudit: boolean;
@@ -59,6 +59,20 @@ function buildPayload(state: {
         : {}),
     };
   }
+  if (state.scanKind === 'combined') {
+    return {
+      projectId: state.scanProject,
+      authorized: state.authorized,
+      kind: 'combined',
+      mode: state.crawlMode,
+      ...(state.crawlMode === 'full' && state.crawlLimit
+        ? { maxPages: Number(state.crawlLimit) }
+        : {}),
+      dependencyAudit: state.dependencyAudit,
+      runtimeSecurity: false,
+      apiTests: state.apiTests,
+    };
+  }
   return {
     projectId: state.scanProject,
     authorized: state.authorized,
@@ -74,8 +88,8 @@ function ScanKindPicker({
   scanKind,
   onSelect,
 }: {
-  scanKind: 'url' | 'repository';
-  onSelect: (kind: 'url' | 'repository') => void;
+  scanKind: 'url' | 'repository' | 'combined';
+  onSelect: (kind: 'url' | 'repository' | 'combined') => void;
 }) {
   const { t } = useI18n();
   return (
@@ -86,7 +100,7 @@ function ScanKindPicker({
         aria-pressed={scanKind === 'url'}
         onClick={() => onSelect('url')}
       >
-        <Globe size={23} />
+        <Globe size={22} />
         <span>
           <b>{t.scans.kindUrlTitle}</b>
           <small>{t.scans.kindUrlDesc}</small>
@@ -98,10 +112,22 @@ function ScanKindPicker({
         aria-pressed={scanKind === 'repository'}
         onClick={() => onSelect('repository')}
       >
-        <GitBranch size={23} />
+        <GitBranch size={22} />
         <span>
           <b>{t.scans.kindRepoTitle}</b>
           <small>{t.scans.kindRepoDesc}</small>
+        </span>
+      </button>
+      <button
+        type="button"
+        className={scanKind === 'combined' ? 'mode-card selected' : 'mode-card'}
+        aria-pressed={scanKind === 'combined'}
+        onClick={() => onSelect('combined')}
+      >
+        <Layers size={22} />
+        <span>
+          <b>{t.scans.kindCombinedTitle}</b>
+          <small>{t.scans.kindCombinedDesc}</small>
         </span>
       </button>
     </div>
@@ -280,7 +306,7 @@ export default function NewScanModal({
 }: NewScanModalProps) {
   const { t } = useI18n();
   const [scanProject, setScanProject] = useState(initialProjectId ?? projects[0]?.id ?? '');
-  const [scanKind, setScanKind] = useState<'url' | 'repository'>(initialKind);
+  const [scanKind, setScanKind] = useState<'url' | 'repository' | 'combined'>(initialKind);
   const [crawlMode, setCrawlMode] = useState<'full' | 'quick'>('full');
   const [crawlLimit, setCrawlLimit] = useState('');
   const [dependencyAudit, setDependencyAudit] = useState(true);
@@ -295,7 +321,8 @@ export default function NewScanModal({
   const hasVerifiedApiConfig = apiConfigs.some(
     (c) => c.projectId === scanProject && c.verifiedUntil > Date.now(),
   );
-  const missingRepo = scanKind === 'repository' && !linkedRepo;
+  const missingRepo = (scanKind === 'repository' || scanKind === 'combined') && !linkedRepo;
+  const missingVerification = (scanKind === 'url' || scanKind === 'combined') && !domainVerified;
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
@@ -348,7 +375,7 @@ export default function NewScanModal({
           }}
         />
 
-        {scanKind === 'url' ? (
+        {(scanKind === 'url' || scanKind === 'combined') && (
           <UrlCrawlOptions
             crawlMode={crawlMode}
             crawlLimit={crawlLimit}
@@ -356,7 +383,8 @@ export default function NewScanModal({
             onMode={setCrawlMode}
             onLimit={setCrawlLimit}
           />
-        ) : (
+        )}
+        {(scanKind === 'repository' || scanKind === 'combined') && (
           <RepositoryEngineOptions
             repo={linkedRepo}
             domainVerified={domainVerified}
@@ -378,16 +406,26 @@ export default function NewScanModal({
             checked={authorized}
             onChange={(e) => setAuthorized(e.target.checked)}
           />
-          <span>{scanKind === 'repository' ? t.scans.authorizeRepo : t.scans.authorizeUrl}</span>
+          <span>
+            {scanKind === 'combined'
+              ? t.scans.authorizeCombined
+              : scanKind === 'repository'
+                ? t.scans.authorizeRepo
+                : t.scans.authorizeUrl}
+          </span>
         </label>
 
         <button
           type="submit"
           className="primary wide"
-          disabled={!!busy || !authorized || preview || missingRepo}
+          disabled={!!busy || !authorized || preview || missingRepo || missingVerification}
         >
           <ScanLine size={17} />
-          {scanKind === 'repository' ? t.scans.startRepoScan : t.scans.startUrlScan}
+          {scanKind === 'combined'
+            ? t.scans.startCombinedScan
+            : scanKind === 'repository'
+              ? t.scans.startRepoScan
+              : t.scans.startUrlScan}
         </button>
 
         {preview && <p className="form-hint">{t.scans.previewScanNote}</p>}

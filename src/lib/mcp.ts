@@ -188,7 +188,7 @@ const MCP_TOOLS: ToolDef[] = [
       type: 'object',
       properties: {
         projectId: { type: 'string' },
-        kind: { type: 'string', enum: ['url', 'repository'] },
+        kind: { type: 'string', enum: ['url', 'repository', 'combined'] },
       },
       required: ['projectId'],
       additionalProperties: false,
@@ -197,16 +197,19 @@ const MCP_TOOLS: ToolDef[] = [
       const { projectId, kind } = z
         .object({
           projectId: z.string().min(1),
-          kind: z.enum(['url', 'repository']).default('url'),
+          kind: z.enum(['url', 'repository', 'combined']).default('url'),
         })
         .parse(args);
       const project = await store.ownedProject(auth.ownerId, projectId);
       if (!project) throw new Error('Project not found');
-      if (kind === 'url' && project.verified_until <= Date.now()) {
-        throw new Error('Project domain ownership must be verified before triggering a URL scan');
+      if ((kind === 'url' || kind === 'combined') && project.verified_until <= Date.now()) {
+        throw new Error('Project domain ownership must be verified before triggering a URL or combined scan');
       }
-      const repo = kind === 'repository' ? await store.repository(auth.ownerId, projectId) : undefined;
-      if (kind === 'repository' && !repo) {
+      const repo =
+        kind === 'repository' || kind === 'combined'
+          ? await store.repository(auth.ownerId, projectId)
+          : undefined;
+      if ((kind === 'repository' || kind === 'combined') && !repo) {
         throw new Error('No GitHub repository linked to this project');
       }
       const allowed = await store.allow(`mcp-scan:${auth.tokenId}`, 6, 10 * 60_000);
